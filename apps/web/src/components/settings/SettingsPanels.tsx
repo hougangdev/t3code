@@ -593,6 +593,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu
       ? [gt`Show skills in slash menu`]
       : []),
+    ...(settings.composerStatuslineEnabled !== DEFAULT_UNIFIED_SETTINGS.composerStatuslineEnabled
+      ? [gt`Composer statusline`]
+      : []),
     ...(settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled
       ? [gt`Rich text composer`]
       : []),
@@ -746,6 +749,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       diffLayout: DEFAULT_UNIFIED_SETTINGS.diffLayout,
       proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
+      composerStatuslineEnabled: DEFAULT_UNIFIED_SETTINGS.composerStatuslineEnabled,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
@@ -1375,6 +1379,32 @@ export function ChatSettingsPanel() {
                 updateSettings({ composerRichTextEnabled: Boolean(checked) })
               }
               aria-label={gt`Rich text composer`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("composer-statusline")}
+          description={gt`Show context window and usage limit percentages on one line under the composer.`}
+          resetAction={
+            settings.composerStatuslineEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.composerStatuslineEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset composer statusline to default`}
+                onClick={() =>
+                  updateSettings({
+                    composerStatuslineEnabled: DEFAULT_UNIFIED_SETTINGS.composerStatuslineEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.composerStatuslineEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ composerStatuslineEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Composer statusline`}
             />
           }
         />

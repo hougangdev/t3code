@@ -403,3 +403,12 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("ClientSettings composer statusline", () => {
+  it("defaults on and can be turned off", () => {
+    expect(decodeClientSettings({}).composerStatuslineEnabled).toBe(true);
+    expect(
+      decodeClientSettings({ composerStatuslineEnabled: false }).composerStatuslineEnabled,
+    ).toBe(false);
+  });
+});

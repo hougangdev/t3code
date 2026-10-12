@@ -1014,6 +1014,12 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("composer rich text tiptap bold italic markdown styled wysiwyg")],
   },
   {
+    id: "composer-statusline",
+    title: msg("Composer statusline"),
+    to: "/settings/chat",
+    searchTerms: [msg("composer status line context window usage limits quota percent reset")],
+  },
+  {
     id: "send-shortcut",
     title: msg("Send shortcut"),
     to: "/settings/chat",
@@ -1854,6 +1860,7 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Composer"),
     rows: [
       "composer-rich-text",
+      "composer-statusline",
       "send-shortcut",
       "resize-image-attachments",
       "skills-in-slash-menu",

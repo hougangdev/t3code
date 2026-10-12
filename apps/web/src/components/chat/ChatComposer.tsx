@@ -106,7 +106,10 @@ import {
 import { wslImagePasteReader } from "./composerFocusRedirect";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
+import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import { ComposerStatusline } from "./ComposerStatusline";
 import {
   lazy,
   memo,
@@ -580,6 +583,8 @@ export interface ChatComposerProps {
 
   lockedProvider: ProviderDriverKind | null;
   providerStatuses: ServerProvider[];
+  usageLimitSources: UsageLimitSourceSnapshots;
+  contextWindow: ContextWindowSnapshot | null;
   providerCatalogKnown: boolean;
   activeProjectDefaultModelSelection: ModelSelection | null | undefined;
   activeThreadModelSelection: ModelSelection | null | undefined;
@@ -792,6 +797,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     runtimeMode,
     lockedProvider,
     providerStatuses,
+    usageLimitSources,
+    contextWindow,
     providerCatalogKnown,
     activeProjectDefaultModelSelection,
     activeThreadModelSelection,
@@ -5640,6 +5647,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           </div>
         </div>
       </div>
+      {settings.composerStatuslineEnabled && !isComposerCollapsedMobile ? (
+        <ComposerStatusline
+          environmentId={environmentId}
+          contextWindow={contextWindow}
+          instanceId={selectedProviderEntry?.instanceId ?? null}
+          providers={providerStatuses}
+          usageLimitSources={usageLimitSources}
+        />
+      ) : null}
     </form>
   );
   return (
