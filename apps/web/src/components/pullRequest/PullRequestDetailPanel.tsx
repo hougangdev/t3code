@@ -91,6 +91,7 @@ import {
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
+import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestThreadLinks } from "./PullRequestThreadLinks";
 import { vcsEnvironment } from "~/state/vcs";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -1127,6 +1128,7 @@ export function PullRequestDetailPanel({
     reference,
     title: detail?.title ?? null,
   });
+  const savedGuide = reviewGuideState(guideWriter.data);
   const writeGuide = () => {
     void guideWriter.write();
     if (guideWriter.data?.guide == null) selectTab("guide");
@@ -2477,6 +2479,8 @@ export function PullRequestDetailPanel({
                   getShortcutContext={getShortcutContext}
                   title={detail.title}
                   workspaceRoot={detail.workspaceRoot}
+                  changes={detail}
+                  viewedFiles={detail.capabilities.viewedFiles !== undefined}
                   canComment={
                     detail.capabilities.review.inlineComment && detail.viewerPermissions.comment
                   }
@@ -2565,6 +2569,11 @@ export function PullRequestDetailPanel({
                     revealRequest={codeRevealRequest}
                     revealUrl={tab === "code" ? revealUrl : undefined}
                     onRevealSettled={settleReveal}
+                    fileReviews={
+                      reviewGuidesEnabled && !savedGuide.stale
+                        ? savedGuide.guide?.fileReviews
+                        : undefined
+                    }
                   />
                 </Suspense>
               </div>

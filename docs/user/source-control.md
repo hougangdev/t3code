@@ -81,15 +81,19 @@ A turn's diff shows only that turn's own edits, commits, and conflict fixes—ex
 
 Open a pull request's **Lighthouse** tab and click **Run Lighthouse** to have Claude or Codex read the PR in a temporary read-only checkout. On web and desktop, type `/lighthouse` in a thread to run it on that thread's pull request. The review has:
 
-- **Overview**: what changed, what to look at closely, and the reading order.
-- **Blast radius**: what the changed code uses, and what uses it. A solid line cites the code where the two meet; a dashed line is the agent's inference.
-- **Architecture impact**: the parts the change touches, before and after.
-- **Numbered stops**: the change in reading order, with why each stop comes where it does and which stops it builds on. Mechanical changes come last.
+- **Overview**: the size of the change, what changed, which files to read first, what to look at closely, and the reading order.
+- **Blast radius**: what the changed code uses, and what uses it. A solid line cites the code where the two meet; a dashed line is the agent's inference. Several tests are stacked into one card until you choose **Expand all**.
+- **Architecture impact**: the systems and parts the change touches, with **Before** and **After** views.
+- **Layers**: the change in reading order. Each layer shows its files as full diffs, with short summaries of the lines worth reading beside them. Hover a layer to see why it comes where it does and which layers it depends on. Mechanical changes come last.
 
-Nothing runs until you ask. Hide the tab in **Settings → Source control & issues → Lighthouse**. The mobile apps show the numbered stops in a tab called **Guide**.
+On the two maps, drag or scroll to move around, zoom with Ctrl or ⌘ and scroll, and select a part to see its connections and the layer that shows it. In a layer, select a summary to go to its lines, hide summaries by complexity, or turn off **Follow the code** to stop the summaries from tracking your place. **Mark viewed** folds a file and records it on GitHub, as in the **Code** tab.
+
+Lighthouse also scores files by how closely to read them. The score adds up the signals listed beside the file, such as a change to sign-in or security (+3), deleted data (+3), many callers (+2) or no changed test (+2). At 6 or more, read the file closely; at 3 to 5, read it; below 3, skim it. A score says where to look, not that something is wrong. The same number appears in the **Files** list, on layers, on both maps and in the **Code** tab's file tree, which you can order **By importance** or **By folder**. Tests are listed apart without a score, and so are generated and lock files. To score code that matters in your repository, name it in **Lighthouse instructions**.
+
+Nothing runs until you ask. Hide the tab in **Settings → Source control & issues → Lighthouse**. The mobile apps show the layers in a tab called **Guide**.
 
 - Customize emphasis/ordering via **Lighthouse instructions** in **Settings → Source control & issues** (project-overridable).
-- On web, select lines in any stop to add review comments or ask an agent about that stop.
+- On web, select lines in any layer to add review comments or ask an agent about them.
 - Agents can also run it for multiple PRs when asked. Choose **Run Lighthouse again** from the PR's **⋯** menu after new pushes.
 
 ### Pull request sharing across environments

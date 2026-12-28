@@ -7914,6 +7914,8 @@
   "8cdd7f00d12998d9": "Går ut om ett ögonblick",
   "6d29eb163aa86dc7": ["Går ut om ", ["duration"]],
   "2228715197fcacc8": "Uses",
+  "d0043e6607526634": [["count", "plural", { "one": [["count"], " test"], "other": [["count"], " tests"] }]],
+  "c302a17646cf7c93": "Covered by several tests",
   "f19e9319e14f738a": "Changed",
   "91a945a606d9381d": "Used by",
   "b8a0c02f35d8ca60": "Tests",

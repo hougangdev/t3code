@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { GuideView } from "@t3tools/client-runtime/review-guide-map";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { DiffLayout } from "@t3tools/contracts/settings";
 import { create } from "zustand";
 
 import type { PullRequestDetailTab } from "~/rightPanelStore";
@@ -33,6 +34,8 @@ interface GuideRunStoreState {
   /** The tab the pull requests page shows, keyed by pull request (run key). */
   readonly pageDetailTabs: Readonly<Record<string, PullRequestDetailTab>>;
   readonly progress: Readonly<Record<string, GuideProgress>>;
+  readonly diffLayout: DiffLayout;
+  readonly setDiffLayout: (diffLayout: DiffLayout) => void;
   readonly setProgress: (key: string, change: (current: GuideProgress) => GuideProgress) => void;
   readonly watch: (watch: GuideRunWatch) => void;
   readonly settle: (key: string) => void;
@@ -47,6 +50,8 @@ export const useGuideRunStore = create<GuideRunStoreState>()((set) => ({
   watches: {},
   pageDetailTabs: {},
   progress: {},
+  diffLayout: "split",
+  setDiffLayout: (diffLayout) => set({ diffLayout }),
   setProgress: (key, change) =>
     set((state) => ({
       progress: { ...state.progress, [key]: change(state.progress[key] ?? NO_PROGRESS) },
@@ -71,8 +76,8 @@ export const useGuideRunStore = create<GuideRunStoreState>()((set) => ({
     ),
 }));
 
-export function guideProgressKey(runKey: string, headSha: string): string {
-  return `${runKey}:${headSha}`;
+export function guideProgressKey(runKey: string, generatedAt: string): string {
+  return `${runKey}:${generatedAt}`;
 }
 
 export function useGuideProgress(key: string): GuideProgress {

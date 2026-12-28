@@ -7,7 +7,6 @@ import {
   type SelectedLineRange,
 } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
-import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useDiffThemeName } from "~/lib/diffRendering";
@@ -25,8 +24,8 @@ import {
   commentDraftFor,
   GuideCommentDraft,
   type CommentDraft,
-  type ExcerptCommenting,
-} from "./GuideExcerpt";
+  type GuideCommenting,
+} from "./GuideCommentDraft";
 
 interface FileAnnotation {
   readonly pending: ReadonlyArray<PendingReviewComment>;
@@ -37,19 +36,26 @@ export function GuideFileDiff({
   path,
   file,
   commenting,
+  draft,
+  onDraftChange,
+  highlighted,
+  sideBySide,
   loadDiffFiles,
+  onRendered,
 }: {
   path: string;
   file: FileDiffMetadata;
-  commenting: ExcerptCommenting | null;
+  commenting: GuideCommenting | null;
+  draft: CommentDraft | null;
+  onDraftChange: (path: string, draft: CommentDraft | null) => void;
+  highlighted: SelectedLineRange | null;
+  sideBySide: boolean;
   loadDiffFiles: FileDiffContentsLoader;
+  onRendered: () => void;
 }) {
   const m = useMessages();
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
-  const [draft, setDraft] = useState<CommentDraft | null>(null);
-  // Loading the unchanged lines rewrites the diff it is given; the excerpts read the same file
-  // as a patch, so this view expands a copy of its own.
   const expandable = cloneFileDiffMetadata(file);
 
   const annotations = (() => {
@@ -84,13 +90,13 @@ export function GuideFileDiff({
 
   const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
     const next = commentDraftFor(file, range, commenting);
-    if (next !== null) setDraft(next);
+    if (next !== null) onDraftChange(path, next);
     else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(m);
   };
   const interactive = commenting !== null && draft === null;
 
   const options = {
-    diffStyle: "unified" as const,
+    diffStyle: sideBySide ? ("split" as const) : ("unified" as const),
     lineDiffType: "none" as const,
     overflow: "scroll" as const,
     disableFileHeader: true,
@@ -101,16 +107,18 @@ export function GuideFileDiff({
     enableGutterUtility: interactive,
     enableLineSelection: interactive,
     onGutterUtilityClick: (range: SelectedLineRange | null) => beginComment(range),
-    onLineSelectionEnd: (range: SelectedLineRange | null) => beginComment(range, true),
+    onLineSelectionEnd: (range: SelectedLineRange | null) =>
+      beginComment(range ?? highlighted, true),
     loadDiffFiles,
+    onPostRender: onRendered,
   };
   return (
-    <div className="border-t border-border/60">
+    <div className="border-b border-border/60">
       <FileDiff<FileAnnotation>
         fileDiff={expandable}
         options={options}
         lineAnnotations={annotations}
-        selectedLines={draft?.range ?? null}
+        selectedLines={draft?.range ?? highlighted}
         renderAnnotation={(annotation) => (
           <div className="font-sans">
             {annotation.metadata.pending.map((comment) => (
@@ -126,7 +134,7 @@ export function GuideFileDiff({
                 file={file}
                 draft={draft}
                 commenting={commenting}
-                onClose={() => setDraft(null)}
+                onClose={() => onDraftChange(path, null)}
               />
             ) : null}
           </div>
