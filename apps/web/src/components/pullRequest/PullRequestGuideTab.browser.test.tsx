@@ -17,6 +17,7 @@ vi.mock(import("./guide/useGuideDiffFiles"), () => ({
 }));
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 
+import "../../index.css";
 import { render } from "../../../test/render";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -109,7 +110,7 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
         rangeComments={false}
         completionScope={null}
         onAskAboutLines={null}
-        onAskAboutStop={null}
+        onAskAboutGuide={null}
         onFinishReview={null}
         onOpenFile={() => {}}
       />
@@ -175,7 +176,7 @@ it("leaves a non-Latin key to a shortcut configured on it", async () => {
       rangeComments={false}
       completionScope={null}
       onAskAboutLines={null}
-      onAskAboutStop={null}
+      onAskAboutGuide={null}
       onFinishReview={null}
       onOpenFile={() => {}}
     />,
@@ -193,5 +194,95 @@ it("leaves a non-Latin key to a shortcut configured on it", async () => {
   (nextStop as HTMLElement).focus();
   nextStop.dispatchEvent(russianJ);
   expect(russianJ.defaultPrevented).toBe(false);
+  await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
+});
+
+it("goes from the overview to a part on the blast radius map, asks about it and opens its stop", async () => {
+  const [first, second, third] = threeStopGuide.stops;
+  const guide: PullRequestReviewGuide = {
+    ...threeStopGuide,
+    overview: "Retries now wait between attempts.",
+    architecture: null,
+    blastRadius: {
+      nodes: [
+        {
+          id: "retry",
+          name: "retryRequest",
+          kind: "function",
+          role: "changed",
+          summary: "Waits before each attempt.",
+          path: "src/retry.ts",
+        },
+        {
+          id: "client",
+          name: "apiClient",
+          kind: "module",
+          role: "dependent",
+          summary: "Now takes longer to give up.",
+          path: "src/client.ts",
+        },
+      ],
+      links: [
+        {
+          from: "client",
+          to: "retry",
+          label: "calls",
+          citation: { path: "src/client.ts", start: 4, end: 4, code: "await retryRequest(send);" },
+        },
+      ],
+    },
+    stops: [first!, { ...second!, buildsOn: [1], files: [{ path: "src/retry.ts" }] }, third!],
+  };
+  vi.mocked(useReviewGuideWriter).mockReturnValue({
+    query: { isPending: false, error: null } as never,
+    data: { guide, run: null, currentHeadSha: "head" },
+    running: false,
+    canWrite: true,
+    write: async () => {},
+  });
+  const onAskAboutGuide = vi.fn();
+  await using screen = await render(
+    <PullRequestGuideTab
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ ...reference, number: 3 }}
+      title="Test pull request"
+      workspaceRoot="/workspace"
+      active
+      getShortcutContext={getShortcutContext}
+      canComment={false}
+      rangeComments={false}
+      completionScope={null}
+      onAskAboutLines={null}
+      onAskAboutGuide={onAskAboutGuide}
+      onFinishReview={null}
+      onOpenFile={() => {}}
+    />,
+  );
+  await expect.element(screen.getByText("Retries now wait between attempts.")).toBeVisible();
+
+  await userEvent.keyboard("j");
+  const map = screen.getByRole("group", { name: "Blast radius map" });
+  await userEvent.click(map.getByRole("button", { name: /apiClient/u }));
+  await expect.element(screen.getByText("Now takes longer to give up.")).toBeVisible();
+  await expect
+    .element(screen.getByRole("region", { name: "File contents" }))
+    .toHaveTextContent("4await retryRequest(send);");
+  await userEvent.click(screen.getByRole("button", { name: "Ask an agent" }));
+  expect(onAskAboutGuide).toHaveBeenCalledExactlyOnceWith(
+    {
+      index: null,
+      title: "apiClient",
+      summary: "Now takes longer to give up.",
+      attention: null,
+      excerpts: [expect.objectContaining({ path: "src/client.ts", start: 4, end: 4, side: "new" })],
+    },
+    "",
+  );
+
+  await userEvent.click(map.getByRole("button", { name: /retryRequest/u }));
+  await userEvent.click(screen.getByRole("button", { name: "Open in stop 2" }));
+  await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
+  const buildsOn = screen.getByRole("group", { name: "Builds on" });
+  await userEvent.click(buildsOn.getByRole("button", { name: "Stop 1" }));
   await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
 });

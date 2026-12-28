@@ -30,7 +30,6 @@ import type {
   PullRequestRef,
   PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
-import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   ArrowDownUpIcon,
@@ -142,7 +141,8 @@ import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 import {
   buildAddSelectionToAgentHandoff,
-  buildAskAboutGuideStopHandoff,
+  buildAskAboutGuideHandoff,
+  type GuideQuestionSubject,
   buildAskAboutPullRequestHandoff,
   buildExplainPullRequestHandoff,
   buildFixFindingHandoff,
@@ -323,7 +323,7 @@ const UPDATE_BRANCH_REBASE_FAILURE_HINT = msg(
 
 const TABS: ReadonlyArray<{ value: PullRequestDetailTab; label: string | Msg }> = [
   { value: "summary", label: msg({ context: "pull request tab" })`Summary` },
-  { value: "guide", label: msg({ context: "pull request tab" })`Guide` },
+  { value: "guide", label: msg("Lighthouse") },
   { value: "timeline", label: msg({ context: "pull request tab" })`Timeline` },
   { value: "code", label: msg({ context: "pull request tab" })`Code` },
   { value: "artifacts", label: msg({ context: "pull request tab" })`Artifacts` },
@@ -522,6 +522,11 @@ export function PullRequestDetailPanel({
   const pageTab = useGuideRunStore((state) =>
     tabOnPage ? (state.pageDetailTabs[guideKey] ?? null) : null,
   );
+  const [openedOnTab, setOpenedOnTab] = useState(initialTab);
+  if (openedOnTab !== initialTab) {
+    setOpenedOnTab(initialTab);
+    setTab(initialTab);
+  }
   const requestedTab = tabOnPage ? (pageTab ?? initialTab) : selectedTab;
   const tabScopeKey = `${environmentId}:${pullRequestKey}`;
   const effectiveTabBeforeDetail: PullRequestDetailTab =
@@ -1420,11 +1425,11 @@ export function PullRequestDetailPanel({
     });
   };
 
-  const askAboutGuideStop = (stop: PullRequestReviewGuideStop, index: number, question: string) => {
+  const askAboutGuide = (subject: GuideQuestionSubject, question: string) => {
     if (!detail) return;
     void startAsk(
-      `guide-stop:${index}`,
-      buildAskAboutGuideStopHandoff({
+      `guide:${subject.index ?? subject.title}`,
+      buildAskAboutGuideHandoff({
         number: detail.number,
         title: detail.title,
         url: detail.url,
@@ -1432,13 +1437,7 @@ export function PullRequestDetailPanel({
         baseBranch: detail.baseBranch,
         state: detail.state,
         isDraft: detail.isDraft,
-        stop: {
-          index,
-          title: stop.title,
-          summary: stop.summary,
-          attention: stop.attention?.note ?? null,
-          excerpts: stop.excerpts,
-        },
+        subject,
         question,
       }),
       { keepGuide: true },
@@ -2486,7 +2485,7 @@ export function PullRequestDetailPanel({
                   onAskAboutLines={(comment, request) =>
                     addSelectionToAgent({ comment, request }, { keepGuide: true })
                   }
-                  onAskAboutStop={askAboutGuideStop}
+                  onAskAboutGuide={askAboutGuide}
                   onFinishReview={
                     detail.capabilities.review.verdicts.some((verdict) =>
                       detail.viewerPermissions.verdicts.includes(verdict),

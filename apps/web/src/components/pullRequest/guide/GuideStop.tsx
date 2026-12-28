@@ -1,20 +1,14 @@
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
-import type {
-  PullRequestReviewGuideAttention,
-  PullRequestReviewGuideStop,
-} from "@t3tools/contracts/pullRequestReviewGuide";
+import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import {
   ArrowRightIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
-  ChevronUpIcon,
   EyeIcon,
   FileIcon,
   MessageCircleQuestionIcon,
   MessageSquareIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
-import type { ReactNode } from "react";
+import { T, useGT, useMessages, Var } from "gt-react";
 
 import { getDiffLineStat } from "~/lib/diffRendering";
 import { cn } from "~/lib/utils";
@@ -23,53 +17,39 @@ import { textDirection } from "~/textDirection";
 import { DiffWorkerPoolProvider } from "../../DiffWorkerPoolProvider";
 import { Alert, AlertDescription, AlertTitle } from "../../ui/alert";
 import { Button } from "../../ui/button";
-import { Kbd } from "../../ui/kbd";
 import { TooltipPath } from "../../ui/tooltip";
 import { PullRequestDiffStat } from "../pullRequestPresentation";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
+import { ATTENTION_LABELS } from "./attentionLabels";
 import { GuideExcerpt, type ExcerptCommenting } from "./GuideExcerpt";
 import { GuideFileDiff } from "./GuideFileDiff";
 import { GuideNotes } from "./GuideNotes";
 import { GuideProse } from "./GuideProse";
 import { letterStopNotes } from "@t3tools/client-runtime/review-guide-tour";
 
-const ATTENTION_LABELS = {
-  tradeoff: msg("A tradeoff to weigh"),
-  contract: msg("A contract to check"),
-  product: msg("A product call"),
-  risk: msg("A risk to judge"),
-  accessibility: msg("An accessibility call"),
-} as const satisfies Record<PullRequestReviewGuideAttention["kind"], string>;
-
 export function GuideStop({
   stop,
-  index,
-  stopCount,
-  railOpen,
-  onRailOpenChange,
-  stopList,
+  neededBy,
   nextTitle,
   files,
   loadDiffFiles,
   diffLoading,
   commenting,
-  onStep,
+  onNext,
+  onOpenStop,
   onAsk,
   onFinish,
   onOpenFile,
 }: {
   stop: PullRequestReviewGuideStop;
-  index: number;
-  stopCount: number;
-  railOpen: boolean;
-  onRailOpenChange: (open: boolean) => void;
-  stopList: ReactNode;
+  neededBy: ReadonlyArray<number>;
   nextTitle: string | null;
   files: ReadonlyMap<string, FileDiffMetadata>;
   loadDiffFiles: FileDiffContentsLoader;
   diffLoading: boolean;
   commenting: ExcerptCommenting | null;
-  onStep: (delta: 1 | -1) => void;
+  onNext: () => void;
+  onOpenStop: (stopNumber: number) => void;
   onAsk: ((question: string) => void) | null;
   onFinish: (() => void) | null;
   onOpenFile: (path: string) => void;
@@ -87,58 +67,6 @@ export function GuideStop({
       className={cn("grid gap-8", hasNotes && "@min-[90rem]/guide:grid-cols-[minmax(0,1fr)_20rem]")}
     >
       <article className="flex min-w-0 flex-col gap-5">
-        <Collapsible open={railOpen} onOpenChange={onRailOpenChange}>
-          <header className="flex items-center justify-between gap-2">
-            <p className="text-xs text-muted-foreground tabular-nums @max-[56rem]/guide:hidden">
-              <T>
-                Stop <Var>{index + 1}</Var> of <Var>{stopCount}</Var>
-              </T>
-            </p>
-            <CollapsibleTrigger
-              render={
-                <Button size="xs" variant="ghost-muted" className="@min-[56rem]/guide:hidden" />
-              }
-            >
-              <span className="tabular-nums">
-                <T>
-                  Stop <Var>{index + 1}</Var> of <Var>{stopCount}</Var>
-                </T>
-              </span>
-              <ChevronDownIcon aria-hidden className={cn(railOpen && "rotate-180")} />
-            </CollapsibleTrigger>
-            <div className="flex items-center gap-1">
-              <Button
-                size="icon-xs"
-                variant="outline"
-                aria-label={gt`Previous stop`}
-                disabled={index === 0}
-                onClick={() => onStep(-1)}
-              >
-                <ChevronUpIcon aria-hidden />
-              </Button>
-              <Button
-                size="icon-xs"
-                variant="outline"
-                aria-label={gt`Next stop`}
-                disabled={index === stopCount - 1}
-                onClick={() => onStep(1)}
-              >
-                <ChevronDownIcon aria-hidden />
-              </Button>
-              <span
-                aria-hidden
-                className="ml-1 flex items-center gap-0.5 @max-[30rem]/guide:hidden"
-              >
-                <Kbd>J</Kbd>
-                <Kbd>K</Kbd>
-              </span>
-            </div>
-          </header>
-          <CollapsiblePanel className="@min-[56rem]/guide:hidden">
-            <div className="pt-3">{stopList}</div>
-          </CollapsiblePanel>
-        </Collapsible>
-
         <div className="flex max-w-[60rem] flex-col gap-2">
           <h2 className="text-lg font-semibold text-foreground">{stop.title}</h2>
           {stop.summary.trim() !== "" ? (
@@ -146,6 +74,7 @@ export function GuideStop({
               <GuideProse text={stop.summary} />
             </div>
           ) : null}
+          <StopOrder stop={stop} neededBy={neededBy} onOpenStop={onOpenStop} />
         </div>
 
         {stop.attention !== null ? (
@@ -295,7 +224,7 @@ export function GuideStop({
 
         <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-border/60 pt-4">
           {nextTitle !== null ? (
-            <Button size="multiline" className="max-w-full" onClick={() => onStep(1)}>
+            <Button size="multiline" className="max-w-full" onClick={onNext}>
               <span className="min-w-0 break-words">
                 <T>
                   Next: <Var>{nextTitle}</Var>
@@ -316,6 +245,61 @@ export function GuideStop({
           <GuideNotes notes={lettered} />
         </aside>
       ) : null}
+    </div>
+  );
+}
+
+function StopOrder({
+  stop,
+  neededBy,
+  onOpenStop,
+}: {
+  stop: PullRequestReviewGuideStop;
+  neededBy: ReadonlyArray<number>;
+  onOpenStop: (stopNumber: number) => void;
+}) {
+  const gt = useGT();
+  const buildsOn = stop.buildsOn ?? [];
+  if (stop.why === undefined && buildsOn.length === 0 && neededBy.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+      {stop.why === undefined ? null : (
+        <p dir="auto">
+          <T>
+            <span className="font-medium text-foreground">Why here:</span>{" "}
+            <Var>
+              <GuideProse text={stop.why} plain />
+            </Var>
+          </T>
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <StopLinks label={gt`Builds on`} numbers={buildsOn} onOpenStop={onOpenStop} />
+        <StopLinks label={gt`Needed by`} numbers={neededBy} onOpenStop={onOpenStop} />
+      </div>
+    </div>
+  );
+}
+
+function StopLinks({
+  label,
+  numbers,
+  onOpenStop,
+}: {
+  label: string;
+  numbers: ReadonlyArray<number>;
+  onOpenStop: (stopNumber: number) => void;
+}) {
+  const gt = useGT();
+  if (numbers.length === 0) return null;
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-1">
+      <span>{label}</span>
+      {numbers.map((number) => (
+        <Button key={number} size="xs-pill" variant="outline" onClick={() => onOpenStop(number)}>
+          {gt`Stop ${{ number }}`}
+        </Button>
+      ))}
     </div>
   );
 }

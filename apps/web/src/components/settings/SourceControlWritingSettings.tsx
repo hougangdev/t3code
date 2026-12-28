@@ -339,13 +339,13 @@ export function SourceControlWritingSettingsSection() {
         settingKeys={["reviewGuidesEnabled"]}
         mixed={mixedReviewGuidesEnabled}
         {...setting("review-guides")}
-        description={gt`Add a Guide tab to pull requests. An agent explains the changes and points out decisions that need review.`}
+        description={gt`Add a Lighthouse tab to pull requests. Run it to have an agent lay out the reading order, the blast radius and the architecture impact.`}
         control={
           <Switch
             mixed={mixedReviewGuidesEnabled}
             checked={mixedReviewGuidesEnabled ? false : settings.reviewGuidesEnabled}
             onCheckedChange={(checked) => updateSettings({ reviewGuidesEnabled: Boolean(checked) })}
-            aria-label={gt`Review guides`}
+            aria-label={gt`Lighthouse`}
           />
         }
       />
@@ -360,7 +360,7 @@ export function SourceControlWritingSettingsSection() {
             control={
               !hasServerTargets ? (
                 <span className="text-sm text-muted-foreground">
-                  <T>Connect an environment to choose its review guide model.</T>
+                  <T>Connect an environment to choose its Lighthouse model.</T>
                 </span>
               ) : (
                 <div className="flex flex-wrap items-center justify-end gap-2">
@@ -373,7 +373,7 @@ export function SourceControlWritingSettingsSection() {
                       instanceEntries={instanceEntries}
                       modelOptionsByInstance={reviewGuideModelOptionsByInstance}
                       triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                      triggerAriaLabel={gt`Review guide model`}
+                      triggerAriaLabel={gt`Lighthouse model`}
                       {...(mixedReviewGuideModel ? { triggerLabel: gt`Mixed` } : {})}
                       getModelDisabledReason={reviewGuideModelDisabledReason}
                       onInstanceModelChange={(instanceId, model) => {
@@ -381,7 +381,7 @@ export function SourceControlWritingSettingsSection() {
                         if (reason) {
                           toastManager.add({
                             type: "error",
-                            title: gt`Review guide model not saved`,
+                            title: gt`Lighthouse model not saved`,
                             description: reason,
                           });
                           return;
@@ -446,7 +446,7 @@ export function SourceControlWritingSettingsSection() {
                       if (reason) {
                         toastManager.add({
                           type: "error",
-                          title: gt`Review guide model not saved`,
+                          title: gt`Lighthouse model not saved`,
                           description: reason,
                         });
                         return;
@@ -459,7 +459,7 @@ export function SourceControlWritingSettingsSection() {
                         ),
                       });
                     }}
-                    aria-label={gt`Use a separate review guide model`}
+                    aria-label={gt`Use a separate Lighthouse model`}
                   />
                 </div>
               )
@@ -470,11 +470,11 @@ export function SourceControlWritingSettingsSection() {
             serverScoped
             settingKeys={["reviewGuideInstructions"]}
             {...setting("review-guide-instructions")}
-            description={gt`Your preferences for review guides: what to show first, dwell on, or skip. The guide's format and coverage stay the same.`}
+            description={gt`Your preferences for Lighthouse reviews: what to show first, dwell on, or skip. The format and coverage stay the same.`}
             resetAction={
               mixedReviewGuideInstructions || settings.reviewGuideInstructions !== "" ? (
                 <SettingResetButton
-                  ariaLabel={gt`Reset review guide instructions to default`}
+                  ariaLabel={gt`Reset Lighthouse instructions to default`}
                   onClick={() => updateSettings({ reviewGuideInstructions: "" })}
                 />
               ) : null
@@ -483,7 +483,7 @@ export function SourceControlWritingSettingsSection() {
             <div className="mt-3 max-w-2xl pb-3.5">
               <Textarea
                 key={`${scopeKey}:${mixedReviewGuideInstructions}:${settings.reviewGuideInstructions}`}
-                aria-label={gt`Review guide instructions`}
+                aria-label={gt`Lighthouse instructions`}
                 onChange={() => {
                   reviewGuideInstructionsEdited.current = true;
                 }}

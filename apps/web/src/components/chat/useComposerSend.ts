@@ -5,6 +5,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
+  isLighthouseComposerCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
@@ -285,6 +286,7 @@ interface ComposerSendInput {
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
   readonly onForkLatest: ForkLatest | undefined;
+  readonly onLighthouse: (() => void) | undefined;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
@@ -386,6 +388,7 @@ export function useComposerSend(input: ComposerSendInput) {
     keepFullHistory,
     freshSessionAvailable,
     onForkLatest,
+    onLighthouse,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -498,8 +501,10 @@ export function useComposerSend(input: ComposerSendInput) {
       !activePendingUserInput &&
       pendingApprovals.length === 0 &&
       isForkComposerCommand(promptAtSend);
+    const runLighthouse = isLighthouseComposerCommand(promptAtSend) ? onLighthouse : undefined;
     if (
       (fork ||
+        runLighthouse !== undefined ||
         (usageLimitsOffered && usageLimitsKey !== null && isUsageLimitsCommand(promptAtSend))) &&
       !directAnnotation &&
       !draftHasNonPromptContent(composerDraftTarget) &&
@@ -520,6 +525,11 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         return true;
       };
+      if (runLighthouse !== undefined) {
+        clearCommand();
+        runLighthouse();
+        return;
+      }
       if (!fork) {
         if (openUsageLimits()) clearCommand();
         return;

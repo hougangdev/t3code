@@ -23,7 +23,7 @@ import {
   MessageCircleQuestionIcon,
   MoreHorizontalIcon,
   RotateCcwIcon,
-  ScrollTextIcon,
+  TowerControlIcon,
   Trash2Icon,
 } from "lucide-react";
 import { Select, msg, T, useGT, useMessages, select } from "gt-react";
@@ -333,12 +333,12 @@ export function PullRequestActionsMenu({
         </MenuItem>
         {canWriteGuide ? (
           <MenuItem disabled={guideRunning} onClick={writeGuide}>
-            <ScrollTextIcon className="size-3.5" />
+            <TowerControlIcon className="size-3.5" />
             {guideRunning
-              ? gt`Writing guide...`
+              ? gt`Lighthouse is running...`
               : !guideWritten
-                ? gt`Write guide`
-                : gt`Rewrite guide`}
+                ? gt`Run Lighthouse`
+                : gt`Run Lighthouse again`}
           </MenuItem>
         ) : null}
         {pickableEnvironments.length > 0 ? (

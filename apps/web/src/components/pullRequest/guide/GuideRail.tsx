@@ -1,30 +1,42 @@
-import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
-import { T, useGT, useMessages, plural, part } from "gt-react";
-import { CheckIcon } from "lucide-react";
+import type {
+  PullRequestReviewGuide,
+  PullRequestReviewGuideStop,
+} from "@t3tools/contracts/pullRequestReviewGuide";
+import { guideViews, type GuideView } from "@t3tools/client-runtime/review-guide-map";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { CheckIcon, LayoutListIcon, NetworkIcon, RadarIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 
 import { Badge } from "../../ui/badge";
 import { stopSubline } from "@t3tools/client-runtime/review-guide-tour";
 
+export const GUIDE_VIEW_LABELS = {
+  overview: { label: msg({ context: "review guide view" })`Overview`, Icon: LayoutListIcon },
+  "blast-radius": { label: msg("Blast radius"), Icon: RadarIcon },
+  architecture: { label: msg("Architecture impact"), Icon: NetworkIcon },
+} as const;
+
 export function GuideRail({
-  stops,
-  position,
+  guide,
+  view,
   seen,
   onSelect,
 }: {
-  stops: ReadonlyArray<PullRequestReviewGuideStop>;
-  position: number;
+  guide: PullRequestReviewGuide;
+  view: GuideView;
   seen: ReadonlySet<number>;
-  onSelect: (position: number) => void;
+  onSelect: (view: GuideView) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const { stops } = guide;
   const reviewed = seen.size;
+  const viewsBeforeStops = guideViews(guide).filter((entry) => typeof entry !== "number");
   const renderStop = (stop: PullRequestReviewGuideStop, index: number) => (
     <li key={index}>
       <RailRow
-        active={position === index}
+        active={view === index}
         onClick={() => onSelect(index)}
         lead={<StopBullet number={index + 1} seen={seen.has(index)} />}
         title={stop.title}
@@ -44,6 +56,28 @@ export function GuideRail({
 
   return (
     <nav aria-label={gt`Review tour`} className="flex min-h-0 flex-col gap-4">
+      {viewsBeforeStops.length > 0 ? (
+        <ul className="flex flex-col gap-0.5 border-b border-border/60 pb-3">
+          {viewsBeforeStops.map((entry) => {
+            const { label, Icon } = GUIDE_VIEW_LABELS[entry];
+            return (
+              <li key={entry}>
+                <RailRow
+                  active={view === entry}
+                  onClick={() => onSelect(entry)}
+                  lead={
+                    <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+                      <Icon aria-hidden className="size-3.5" />
+                    </span>
+                  }
+                  title={messages(label)}
+                  detail={null}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
       <p className="text-xs text-muted-foreground tabular-nums @max-[56rem]/guide:hidden">
         {gt`${plural(
           { total: stops.length },

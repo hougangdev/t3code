@@ -1,9 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
+import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { ScrollTextIcon, TriangleAlertIcon } from "lucide-react";
+import { TowerControlIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
 
 import type { ShortcutMatchContext } from "~/keybindings";
@@ -16,6 +16,7 @@ import type { ExcerptCommenting } from "./guide/GuideExcerpt";
 import { GuideProseContext } from "./guide/GuideProse";
 import { GuideTour } from "./guide/GuideTour";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
+import type { GuideQuestionSubject } from "./pullRequestDetail.logic";
 import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
@@ -35,7 +36,7 @@ export function PullRequestGuideTab({
   rangeComments,
   completionScope,
   onAskAboutLines,
-  onAskAboutStop,
+  onAskAboutGuide,
   onFinishReview,
   onOpenFile,
   onTourShown,
@@ -50,9 +51,7 @@ export function PullRequestGuideTab({
   rangeComments: boolean;
   completionScope: PullRequestCompletionScope | null;
   onAskAboutLines: ((comment: ReviewCommentContext, request: string) => void) | null;
-  onAskAboutStop:
-    | ((stop: PullRequestReviewGuideStop, index: number, question: string) => void)
-    | null;
+  onAskAboutGuide: ((subject: GuideQuestionSubject, question: string) => void) | null;
   onFinishReview: (() => void) | null;
   onOpenFile: (path: string) => void;
   onTourShown?: (() => void) | undefined;
@@ -87,18 +86,13 @@ export function PullRequestGuideTab({
           onRemove: (commentId) => removeComment(reviewKey, commentId),
           onAskAgent: onAskAboutLines,
         };
-  const guide = data?.guide ?? null;
+  const { guide, stale, failure } = reviewGuideState(data);
   const tourShown = active && guide !== null;
   const reportTourShown = useEffectEvent(() => onTourShown?.());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the parent once the loaded guide tour is on screen, which data arrival can cause
   useEffect(() => {
     if (tourShown) reportTourShown();
   }, [tourShown]);
-  const runState = data?.run ?? null;
-  const currentHeadSha = data?.currentHeadSha ?? null;
-  const stale = guide !== null && currentHeadSha !== null && currentHeadSha !== guide.headSha;
-  const failure =
-    runState?._tag === "Failed" && runState.headSha === currentHeadSha ? runState.detail : null;
   const guideSettings = {
     to: "/settings/source-control",
     search: { machine: environmentId },
@@ -108,8 +102,8 @@ export function PullRequestGuideTab({
   const writeButton = (label: string, size: "sm" | "xs") =>
     canWrite ? (
       <Button size={size} variant="outline" disabled={running} onClick={() => void write()}>
-        {running ? <Spinner /> : <ScrollTextIcon aria-hidden className="size-3.5" />}
-        {running ? gt`Reading the change...` : label}
+        {running ? <Spinner /> : <TowerControlIcon aria-hidden className="size-3.5" />}
+        {running ? gt`Running...` : label}
       </Button>
     ) : null;
 
@@ -133,26 +127,26 @@ export function PullRequestGuideTab({
       >
         <p className="text-sm font-medium text-foreground">
           {running
-            ? gt`Writing a review guide`
+            ? gt`Lighthouse is reading the change`
             : failure === null
-              ? gt`No review guide yet`
-              : gt`Could not write a review guide`}
+              ? gt`No Lighthouse review yet`
+              : gt`Lighthouse could not finish`}
         </p>
         <p className="max-w-md text-xs text-muted-foreground">
           {running ? (
             (query.error ??
-            gt`An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.`)
+            gt`A large change takes a few minutes. You can leave; you will be told when it is ready.`)
           ) : failure === null ? (
             (query.error ??
-            gt`A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.`)
+            gt`An agent reads the change and lays it out for review: what to read in which order, what it could break, and how it changes the architecture.`)
           ) : (
             <T>
-              Check the review guide model in{" "}
+              Check the Lighthouse model in{" "}
               <Link {...guideSettings}>Settings → Source control & issues</Link>.
             </T>
           )}
         </p>
-        {writeButton(failure === null ? gt`Write guide` : gt`Try again`, "sm")}
+        {writeButton(failure === null ? gt`Run Lighthouse` : gt`Try again`, "sm")}
         {failure === null || running ? null : <FailureDetails detail={failure} />}
       </div>
     );
@@ -164,14 +158,14 @@ export function PullRequestGuideTab({
         {running ? <Spinner /> : <TriangleAlertIcon />}
         <AlertDescription>
           {running ? (
-            gt`Rewriting this guide. You will be told when the new one is ready.`
+            gt`Lighthouse is reading the latest change. You will be told when it is ready.`
           ) : failure === null ? (
-            gt`Written before the latest push.`
+            gt`This review is from before the latest push.`
           ) : (
             <>
               <p>
                 <T>
-                  Could not rewrite this guide. Check the review guide model in{" "}
+                  Lighthouse could not finish. Check the Lighthouse model in{" "}
                   <Link {...guideSettings}>Settings → Source control & issues</Link>.
                 </T>
               </p>
@@ -179,7 +173,9 @@ export function PullRequestGuideTab({
             </>
           )}
         </AlertDescription>
-        {!running && canWrite ? <AlertAction>{writeButton(gt`Rewrite`, "xs")}</AlertAction> : null}
+        {!running && canWrite ? (
+          <AlertAction>{writeButton(gt`Run again`, "xs")}</AlertAction>
+        ) : null}
       </Alert>
     ) : null;
 
@@ -190,16 +186,44 @@ export function PullRequestGuideTab({
         reference={reference}
         guide={guide}
         banner={banner}
+        runAgain={banner === null ? writeButton(gt`Run again`, "xs") : null}
         active={active}
         getShortcutContext={getShortcutContext}
         commenting={commenting}
         onAsk={
-          onAskAboutStop === null
+          onAskAboutGuide === null
             ? null
             : (index, question) => {
                 const stop = guide.stops[index];
-                if (stop !== undefined) onAskAboutStop(stop, index, question);
+                if (stop === undefined) return;
+                onAskAboutGuide(
+                  {
+                    index,
+                    title: stop.title,
+                    summary: stop.summary,
+                    attention: stop.attention?.note ?? null,
+                    excerpts: stop.excerpts,
+                  },
+                  question,
+                );
               }
+        }
+        onAskAboutCard={
+          onAskAboutGuide === null
+            ? null
+            : (card, links) =>
+                onAskAboutGuide(
+                  {
+                    index: null,
+                    title: card.name,
+                    summary: card.summary,
+                    attention: null,
+                    excerpts: links.flatMap(({ citation }) =>
+                      citation == null ? [] : [{ ...citation, side: "new" as const }],
+                    ),
+                  },
+                  "",
+                )
         }
         onFinish={onFinishReview}
         onOpenFile={onOpenFile}
