@@ -4,6 +4,7 @@ import { IsoDateTime, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.t
 import { ModelSelection } from "./modelSelection.ts";
 
 const GuidePath = Schema.NonEmptyString;
+const GuideText = Schema.NonEmptyString;
 
 export const PullRequestReviewGuideAttention = Schema.Struct({
   kind: Schema.Literals(["tradeoff", "contract", "product", "risk", "accessibility"]),
@@ -41,14 +42,81 @@ export const PullRequestReviewGuideStop = Schema.Struct({
   ),
   notes: Schema.Array(PullRequestReviewGuideNote),
   questions: Schema.Array(TrimmedNonEmptyString),
+  why: Schema.optionalKey(Schema.String),
+  buildsOn: Schema.optionalKey(Schema.Array(PositiveInt)),
 });
 export type PullRequestReviewGuideStop = typeof PullRequestReviewGuideStop.Type;
+
+export const PullRequestReviewGuideChangeStatus = Schema.Literals([
+  "added",
+  "changed",
+  "removed",
+  "unchanged",
+]);
+export type PullRequestReviewGuideChangeStatus = typeof PullRequestReviewGuideChangeStatus.Type;
+
+export const PullRequestReviewGuideArchitecture = Schema.Struct({
+  systems: Schema.Array(Schema.Struct({ id: GuideText, name: GuideText })),
+  components: Schema.Array(
+    Schema.Struct({
+      id: GuideText,
+      systemId: GuideText,
+      name: GuideText,
+      kind: Schema.String,
+      summary: Schema.String,
+      status: PullRequestReviewGuideChangeStatus,
+      paths: Schema.Array(GuidePath),
+    }),
+  ),
+  links: Schema.Array(
+    Schema.Struct({
+      from: GuideText,
+      to: GuideText,
+      label: Schema.String,
+      status: PullRequestReviewGuideChangeStatus,
+    }),
+  ),
+});
+export type PullRequestReviewGuideArchitecture = typeof PullRequestReviewGuideArchitecture.Type;
+
+export const PullRequestReviewGuideCitation = Schema.Struct({
+  path: GuidePath,
+  start: PositiveInt,
+  end: PositiveInt,
+  code: Schema.String,
+});
+export type PullRequestReviewGuideCitation = typeof PullRequestReviewGuideCitation.Type;
+
+export const PullRequestReviewGuideBlastRadius = Schema.Struct({
+  nodes: Schema.Array(
+    Schema.Struct({
+      id: GuideText,
+      name: GuideText,
+      kind: Schema.String,
+      role: Schema.Literals(["added", "changed", "removed", "dependency", "dependent", "test"]),
+      summary: Schema.String,
+      path: Schema.NullOr(GuidePath),
+    }),
+  ),
+  links: Schema.Array(
+    Schema.Struct({
+      from: GuideText,
+      to: GuideText,
+      label: Schema.String,
+      citation: Schema.NullOr(PullRequestReviewGuideCitation),
+    }),
+  ),
+});
+export type PullRequestReviewGuideBlastRadius = typeof PullRequestReviewGuideBlastRadius.Type;
 
 export const PullRequestReviewGuide = Schema.Struct({
   headSha: TrimmedNonEmptyString,
   generatedAt: IsoDateTime,
   modelSelection: ModelSelection,
   stops: Schema.Array(PullRequestReviewGuideStop),
+  overview: Schema.optionalKey(Schema.String),
+  architecture: Schema.optionalKey(Schema.NullOr(PullRequestReviewGuideArchitecture)),
+  blastRadius: Schema.optionalKey(Schema.NullOr(PullRequestReviewGuideBlastRadius)),
 });
 export type PullRequestReviewGuide = typeof PullRequestReviewGuide.Type;
 

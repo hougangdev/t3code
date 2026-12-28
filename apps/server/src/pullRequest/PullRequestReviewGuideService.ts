@@ -43,9 +43,14 @@ import { PATCH_RENDER_PREFIX_ARGS } from "../vcs/GitVcsDriverCore.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
-import { normalizeReviewGuide, parseReviewGuideChange } from "./pullRequestReviewGuideNormalize.ts";
+import {
+  citedPaths,
+  normalizeReviewGuide,
+  parseReviewGuideChange,
+} from "./pullRequestReviewGuideNormalize.ts";
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/;
+const MAX_CITED_FILE_BYTES = 2 * 1024 * 1024;
 
 /** Follows first parents from `baseTip` past every commit in `revList`, the ones containing the head. */
 const commitBeforeLanding = (revList: string, baseTip: string) => {
@@ -449,6 +454,30 @@ const make = Effect.gen(function* () {
     return parseReviewGuideChange(nameOnly, patch);
   });
 
+  const readCitedFiles = Effect.fn("PullRequestReviewGuideService.readCitedFiles")(function* (
+    cwd: string,
+    paths: ReadonlyArray<string>,
+  ) {
+    const files = yield* Effect.forEach(
+      paths,
+      (path) =>
+        git
+          .execute({
+            operation: "PullRequestReviewGuideService.readCitedFile",
+            cwd,
+            args: ["show", "--no-textconv", `HEAD:${path}`],
+            timeoutMs: 30_000,
+            maxOutputBytes: MAX_CITED_FILE_BYTES,
+          })
+          .pipe(
+            Effect.map(({ stdout }) => [[path, stdout.split(/\r?\n/)] as const]),
+            Effect.orElseSucceed(() => []),
+          ),
+      { concurrency: 4 },
+    );
+    return new Map(files.flat());
+  });
+
   const write = Effect.fn("PullRequestReviewGuideService.write")(function* (
     input: PullRequestRef,
     key: ThreadPullRequestKey,
@@ -474,7 +503,7 @@ const make = Effect.gen(function* () {
       providers,
       input.projectId,
     );
-    const { generated, change } = yield* checkoutHead(
+    const { generated, change, citedFiles } = yield* checkoutHead(
       workspaceRoot,
       locator,
       detail,
@@ -498,6 +527,12 @@ const make = Effect.gen(function* () {
             change: readChange(checkout.path, checkout.baseCommit),
           },
           { concurrency: "unbounded" },
+        ).pipe(
+          Effect.flatMap((answer) =>
+            readCitedFiles(checkout.path, citedPaths(answer.generated)).pipe(
+              Effect.map((citedFiles) => ({ ...answer, citedFiles })),
+            ),
+          ),
         ),
       ),
       Effect.scoped,
@@ -506,7 +541,7 @@ const make = Effect.gen(function* () {
       headSha,
       generatedAt: yield* nowIso,
       modelSelection,
-      ...normalizeReviewGuide(generated, change),
+      ...normalizeReviewGuide(generated, change, citedFiles),
     };
     yield* ownership.withPermits(1)(
       Effect.gen(function* () {
@@ -539,7 +574,7 @@ const make = Effect.gen(function* () {
     if (!settings.reviewGuidesEnabled) {
       return yield* new PullRequestOperationError({
         operation: "generateReviewGuide",
-        detail: "Review guides are off. Turn them on in Settings → Source control & issues.",
+        detail: "Lighthouse is off. Turn it on in Settings → Source control & issues.",
       });
     }
     const { key, workspaceRoot, identity } = yield* keyFor(input);

@@ -445,6 +445,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       const hook = `${repositories.workspace}/.git/hooks/post-checkout`;
       yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
       yield* fs.chmod(hook, 0o755);
+      yield* fs.writeFileString(`${repositories.root}/outside.txt`, "secret\n");
       const stored = yield* Deferred.make<void>();
       const service = yield* makeService({
         ...repositories,
@@ -462,6 +463,22 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
                 questions: [],
               },
             ],
+            blastRadius: {
+              nodes: ["feature", "reader"].map((id) => ({
+                id,
+                name: id,
+                kind: "",
+                role: "changed" as const,
+                summary: "",
+                path: null,
+              })),
+              links: ["feature.txt", "../outside.txt"].map((path) => ({
+                from: "reader",
+                to: "feature",
+                label: path,
+                citation: { path, start: 1, end: 1 },
+              })),
+            },
           }),
       });
       const runs = yield* watchRuns;
@@ -471,6 +488,10 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       assert.deepStrictEqual(result.guide?.stops[0]?.excerpts, [
         { path: "feature.txt", side: "new", start: 1, end: 3, caption: "" },
       ]);
+      assert.deepStrictEqual(
+        result.guide?.blastRadius?.links.map((link) => link.citation?.path ?? null),
+        ["feature.txt", null],
+      );
     }),
   );
 
