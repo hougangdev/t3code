@@ -94,7 +94,8 @@ function watchGuideRun(
     const looking = document.visibilityState === "visible" && document.hasFocus();
     if (looking && isGuideShown(runKey)) return;
 
-    const title = failure === null ? m(msg("Review guide ready")) : m(msg("Review guide failed"));
+    const title =
+      failure === null ? m(msg("Lighthouse review ready")) : m(msg("Lighthouse could not finish"));
     const body =
       watch.title ??
       observedPullRequestTitle(registry, watch.environmentId, watch.reference) ??
@@ -134,7 +135,7 @@ function watchGuideRun(
             ),
         },
         actionProps: {
-          children: m(msg("Open guide")),
+          children: m(msg("Open Lighthouse")),
           onClick: () => {
             toastManager.close(toastId);
             open();

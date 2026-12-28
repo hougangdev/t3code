@@ -12,7 +12,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  buildAskAboutGuideStopHandoff,
+  buildAskAboutGuideHandoff,
   buildPullRequestCommentContext,
   buildPullRequestContext,
   buildPullRequestReferenceContext,
@@ -464,9 +464,9 @@ describe("review comment context parsing", () => {
       text: "Bot finding with $x^2$",
       diff: "",
     };
-    const guideStop = buildAskAboutGuideStopHandoff({
+    const guideStop = buildAskAboutGuideHandoff({
       ...prMetadata,
-      stop: {
+      subject: {
         index: 0,
         title: "Math handling",
         summary: "Guide summary with $x^2$",
