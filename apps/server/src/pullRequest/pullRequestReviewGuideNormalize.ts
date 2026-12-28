@@ -1,4 +1,7 @@
 import type {
+  PullRequestReviewGuide,
+  PullRequestReviewGuideArchitecture,
+  PullRequestReviewGuideBlastRadius,
   PullRequestReviewGuideExcerpt,
   PullRequestReviewGuideStop,
 } from "@t3tools/contracts/pullRequestReviewGuide";
@@ -6,6 +9,8 @@ import type { ReviewGuideGenerationResult } from "@t3tools/provider-core/server/
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 
 const MAX_EXCERPT_LINES = 25;
+const MAX_CITATION_LINES = 12;
+const MAX_CITATION_LINE_LENGTH = 400;
 
 interface LineRange {
   readonly start: number;
@@ -127,16 +132,119 @@ function mergeExcerpts(
 
 const nonEmpty = (value: string) => value.trim() !== "";
 
+function uniqueById<Item extends { readonly id: string; readonly name: string }>(
+  items: ReadonlyArray<Item>,
+): Array<Item> {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (!nonEmpty(item.id) || !nonEmpty(item.name) || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+}
+
+function linksBetween<Link extends { readonly from: string; readonly to: string }>(
+  links: ReadonlyArray<Link>,
+  items: ReadonlyArray<{ readonly id: string }>,
+): Array<Link> {
+  const ids = new Set(items.map((item) => item.id));
+  return links.filter((link) => link.from !== link.to && ids.has(link.from) && ids.has(link.to));
+}
+
+function normalizeArchitecture(
+  architecture: PullRequestReviewGuideArchitecture,
+): PullRequestReviewGuideArchitecture | null {
+  const systems = uniqueById(architecture.systems);
+  const systemIds = new Set(systems.map((system) => system.id));
+  const components = uniqueById(architecture.components)
+    .filter((component) => systemIds.has(component.systemId))
+    .map((component) => ({ ...component, paths: component.paths.filter(nonEmpty) }));
+  if (components.length === 0) return null;
+  const systemIdsWithComponents = new Set(components.map((component) => component.systemId));
+  return {
+    systems: systems.filter((system) => systemIdsWithComponents.has(system.id)),
+    components,
+    links: linksBetween(architecture.links, components),
+  };
+}
+
+type CitedFiles = ReadonlyMap<string, ReadonlyArray<string>>;
+
+type GeneratedBlastRadius = NonNullable<ReviewGuideGenerationResult["blastRadius"]>;
+
+export function citedPaths(guide: ReviewGuideGenerationResult): ReadonlyArray<string> {
+  return [
+    ...new Set(
+      (guide.blastRadius?.links ?? []).flatMap(({ citation }) =>
+        citation === null || !nonEmpty(citation.path) ? [] : [citation.path],
+      ),
+    ),
+  ];
+}
+
+function readCitation(
+  citation: GeneratedBlastRadius["links"][number]["citation"],
+  citedFiles: CitedFiles,
+): PullRequestReviewGuideBlastRadius["links"][number]["citation"] {
+  if (citation === null) return null;
+  const lines = citedFiles.get(citation.path);
+  if (lines === undefined) return null;
+  const start = Math.min(citation.start, citation.end);
+  const end = Math.min(
+    Math.max(citation.start, citation.end),
+    start + MAX_CITATION_LINES - 1,
+    lines.length,
+  );
+  if (start < 1) return null;
+  const code = lines
+    .slice(start - 1, end)
+    .map((line) => line.slice(0, MAX_CITATION_LINE_LENGTH))
+    .join("\n");
+  return nonEmpty(code) ? { path: citation.path, start, end, code } : null;
+}
+
+function normalizeBlastRadius(
+  blastRadius: GeneratedBlastRadius,
+  citedFiles: CitedFiles,
+): PullRequestReviewGuideBlastRadius | null {
+  const nodes = uniqueById(blastRadius.nodes).map((node) => ({
+    ...node,
+    path: node.path !== null && nonEmpty(node.path) ? node.path : null,
+  }));
+  if (nodes.length === 0) return null;
+  return {
+    nodes,
+    links: linksBetween(blastRadius.links, nodes).map((link) => ({
+      ...link,
+      citation: readCitation(link.citation, citedFiles),
+    })),
+  };
+}
+
+function earlierStopNumbers(
+  buildsOn: ReadonlyArray<number>,
+  stopNumber: number,
+  keptNumbers: ReadonlyMap<number, number>,
+): Array<number> {
+  const numbers = buildsOn.flatMap((original) => keptNumbers.get(original) ?? []);
+  return [...new Set(numbers)].filter((number) => number < stopNumber).sort((a, b) => a - b);
+}
+
 export function normalizeReviewGuide(
   guide: ReviewGuideGenerationResult,
   change: ReviewGuideChange,
-): ReviewGuideGenerationResult {
+  citedFiles: CitedFiles = new Map(),
+): Omit<PullRequestReviewGuide, "headSha" | "generatedAt" | "modelSelection"> {
   const changed = new Set(change.files);
   const inChange = (path: string) => changed.has(path);
 
+  const keptNumbers = new Map<number, number>();
+  guide.stops.forEach((stop, index) => {
+    if (nonEmpty(stop.title)) keptNumbers.set(index + 1, keptNumbers.size + 1);
+  });
   const shaped: Array<PullRequestReviewGuideStop> = guide.stops
     .filter((stop) => nonEmpty(stop.title))
-    .map((stop) => {
+    .map(({ why, buildsOn, ...stop }, index) => {
       const excerpts = mergeExcerpts(
         stop.excerpts.flatMap((excerpt) =>
           inChange(excerpt.path) ? clampExcerpt(excerpt, change) : [],
@@ -160,6 +268,10 @@ export function normalizeReviewGuide(
             ),
         ),
         questions: stop.questions.filter(nonEmpty),
+        ...(why?.trim() ? { why } : {}),
+        ...(buildsOn === undefined
+          ? {}
+          : { buildsOn: earlierStopNumbers(buildsOn, index + 1, keptNumbers) }),
       };
     });
 
@@ -191,5 +303,15 @@ export function normalizeReviewGuide(
     });
   }
 
-  return { ...guide, stops };
+  const { overview, architecture, blastRadius } = guide;
+  return {
+    stops,
+    ...(overview?.trim() ? { overview } : {}),
+    ...(architecture === undefined
+      ? {}
+      : { architecture: architecture && normalizeArchitecture(architecture) }),
+    ...(blastRadius === undefined
+      ? {}
+      : { blastRadius: blastRadius && normalizeBlastRadius(blastRadius, citedFiles) }),
+  };
 }
