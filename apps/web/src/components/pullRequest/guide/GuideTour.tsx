@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
+import { highestFileScore } from "@t3tools/client-runtime/review-guide-files";
 import type { GuideMapCard, GuideMapLink } from "@t3tools/client-runtime/review-guide-map";
 import {
   firstStopShowing,
@@ -9,7 +10,8 @@ import {
   stopNumbersNeeding,
   type GuideView,
 } from "@t3tools/client-runtime/review-guide-map";
-import { T, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
+import { PanelLeftCloseIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
@@ -25,13 +27,16 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 
+import { Button } from "../../ui/button";
 import { GuideArchitecture } from "./GuideArchitecture";
 import { GuideBlastRadius } from "./GuideBlastRadius";
-import { GuideOverview } from "./GuideOverview";
+import { GuideOverview, type GuideChangeSize } from "./GuideOverview";
 import { GuideRail } from "./GuideRail";
-import { GuideStop } from "./GuideStop";
 import { GuideViewHeader } from "./GuideViewHeader";
-import type { ExcerptCommenting } from "./GuideExcerpt";
+import type { GuideCommenting } from "./GuideCommentDraft";
+import { GuideLayer, type GuideLayerHandle, type LayerFileTarget } from "./GuideLayer";
+import type { LayerLines } from "./GuideLayer.logic";
+import { usePullRequestFilesViewed } from "../usePullRequestFilesViewed";
 import {
   guideProgressKey,
   guideRunKey,
@@ -46,6 +51,9 @@ export function GuideTour({
   environmentId,
   reference,
   guide,
+  stale,
+  changes,
+  viewedFiles,
   banner,
   runAgain,
   active,
@@ -59,22 +67,32 @@ export function GuideTour({
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   guide: PullRequestReviewGuide;
+  stale: boolean;
+  changes: GuideChangeSize;
+  viewedFiles: boolean;
   banner: ReactNode;
   runAgain: ReactNode;
   active: boolean;
   getShortcutContext: () => ShortcutMatchContext;
-  commenting: ExcerptCommenting | null;
-  onAsk: ((stop: number, question: string) => void) | null;
+  commenting: GuideCommenting | null;
+  onAsk: ((stop: number, question: string, lines?: LayerLines) => void) | null;
   onAskAboutCard: ((card: GuideMapCard, links: ReadonlyArray<GuideMapLink>) => void) | null;
   onFinish: (() => void) | null;
   onOpenFile: (path: string) => void;
 }) {
+  const gt = useGT();
   const ownerWindow = useOwnerWindow();
-  const key = guideProgressKey(guideRunKey(environmentId, reference), guide.headSha);
+  const runKey = guideRunKey(environmentId, reference);
+  const key = guideProgressKey(runKey, guide.generatedAt);
   const tour = useGuideProgress(key);
   const update = (change: (current: GuideProgress) => Partial<GuideProgress>) =>
     useGuideRunStore.getState().setProgress(key, (current) => ({ ...current, ...change(current) }));
-  const [railOpen, setRailOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [railShown, setRailShown] = useState(true);
+  const [contextOpen, setContextOpen] = useState(true);
+  const [fileToShow, setFileToShow] = useState<LayerFileTarget | null>(null);
+  const diffLayout = useGuideRunStore((state) => state.diffLayout);
+  const filesViewed = usePullRequestFilesViewed({ environmentId, reference, enabled: viewedFiles });
 
   const stopCount = guide.stops.length;
   const views = guideViews(guide);
@@ -94,16 +112,17 @@ export function GuideTour({
     environmentId,
     reference,
     commit: null,
-    cacheKey: `pull-request-guide:${key}`,
+    cacheKey: `pull-request-guide:${runKey}:${guide.headSha}`,
   });
 
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const tourRef = useRef<HTMLDivElement>(null);
+  const layerRef = useRef<GuideLayerHandle>(null);
   const railRef = useRef<HTMLElement>(null);
-  const goTo = (next: GuideView) => {
+  const goTo = (next: GuideView, file: LayerFileTarget | null = null) => {
     const focused = ownerWindow.document.activeElement;
-    if (scrollRef.current?.contains(focused) && !railRef.current?.contains(focused)) {
+    if (tourRef.current?.contains(focused) && !railRef.current?.contains(focused)) {
       // Keeps focus off the unmounting stop; it is not navigation, so no workspace ring.
-      scrollRef.current.focus({ preventScroll: true, focusVisible: false });
+      tourRef.current.focus({ preventScroll: true, focusVisible: false });
     }
     update((current) => ({
       view: next,
@@ -112,9 +131,20 @@ export function GuideTour({
           ? new Set(current.seen).add(view)
           : current.seen,
     }));
-    setRailOpen(false);
-    scrollRef.current?.scrollTo({ top: 0 });
+    setFileToShow(file);
+    setMenuOpen(false);
   };
+  const goToFile = (stopIndex: number, path: string, line: number | null = null) => {
+    const file = { path, line };
+    if (stopIndex !== view) {
+      goTo(stopIndex, file);
+      return;
+    }
+    setMenuOpen(false);
+    layerRef.current?.showFile(file);
+  };
+  const markRead = (stopIndex: number) =>
+    update((current) => ({ seen: new Set(current.seen).add(stopIndex) }));
   const step = (delta: 1 | -1) => goTo(stepGuideView(views, view, delta));
 
   const stepFromKey = useEffectEvent((event: KeyboardEvent) => {
@@ -134,7 +164,7 @@ export function GuideTour({
           '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
         )
       : null;
-    if (floatingLayer !== null && !floatingLayer.contains(scrollRef.current)) return;
+    if (floatingLayer !== null && !floatingLayer.contains(tourRef.current)) return;
     event.preventDefault();
     step(key === "j" ? 1 : -1);
   });
@@ -146,22 +176,52 @@ export function GuideTour({
     return () => ownerWindow.document.removeEventListener("keydown", onKeyDown);
   }, [active, ownerWindow]);
 
-  const rail = <GuideRail guide={guide} view={view} seen={tour.seen} onSelect={goTo} />;
+  const rail = (collapseButton: ReactNode) => (
+    <GuideRail
+      guide={guide}
+      view={view}
+      seen={tour.seen}
+      isFileViewed={filesViewed.isViewed}
+      collapseButton={collapseButton}
+      onSelect={goTo}
+      onSelectFile={goToFile}
+    />
+  );
+  const mapActions = {
+    scoreFor: (card: GuideMapCard) => highestFileScore(card.paths, guide.fileReviews),
+    stopIndexFor,
+    onOpenStop: goTo,
+    onAsk: onAskAboutCard,
+  };
 
   return (
     <div
-      ref={scrollRef}
+      ref={tourRef}
       tabIndex={-1}
       data-workspace-focus-default
       aria-keyshortcuts="J K"
-      className="@container/guide h-full overflow-y-auto scrollbar-gutter-both outline-none"
+      className="@container/guide flex h-full flex-col outline-none"
     >
-      <div className="mx-auto grid max-w-[100rem] gap-6 px-4 py-4 @min-[56rem]/guide:grid-cols-[16rem_minmax(0,1fr)] @min-[90rem]/guide:gap-8 @min-[90rem]/guide:px-6">
-        <aside ref={railRef} className="sticky top-4 self-start @max-[56rem]/guide:hidden">
-          {rail}
-        </aside>
-        <main className="flex min-w-0 flex-col gap-4">
-          {banner}
+      {banner === null ? null : <div className="border-b border-border/60 p-3">{banner}</div>}
+      <div className="flex min-h-0 flex-1">
+        {railShown ? (
+          <aside
+            ref={railRef}
+            className="w-68 shrink-0 overflow-y-auto border-e border-border/60 p-3 @max-[56rem]/guide:hidden"
+          >
+            {rail(
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={gt`Hide layers and files`}
+                onClick={() => setRailShown(false)}
+              >
+                <PanelLeftCloseIcon aria-hidden />
+              </Button>,
+            )}
+          </aside>
+        ) : null}
+        <main className="flex min-w-0 flex-1 flex-col">
           <GuideViewHeader
             view={view}
             stopCount={stopCount}
@@ -170,55 +230,66 @@ export function GuideTour({
             onStep={step}
             generatedAt={guide.generatedAt}
             runAgain={runAgain}
-            railOpen={railOpen}
-            onRailOpenChange={setRailOpen}
-            rail={rail}
+            menuOpen={menuOpen}
+            onMenuOpenChange={setMenuOpen}
+            rail={rail(null)}
+            railShown={railShown}
+            onShowRail={() => setRailShown(true)}
+            contextOpen={contextOpen}
+            onContextOpenChange={setContextOpen}
           />
           {diff.error !== null ? (
-            <p className="text-xs text-muted-foreground">
+            <p className="border-b border-border/60 px-4 py-2 text-xs text-muted-foreground">
               <T>
-                The diff could not be loaded, so excerpts are missing: <Var>{diff.error}</Var>
+                The diff could not be loaded, so files are missing: <Var>{diff.error}</Var>
               </T>
             </p>
           ) : null}
           {view === "overview" ? (
-            <GuideOverview guide={guide} onOpenView={goTo} onAsk={onAsk} />
+            <GuideOverview
+              guide={guide}
+              changes={changes}
+              seen={tour.seen}
+              isFileViewed={filesViewed.isViewed}
+              onOpenView={goTo}
+              onOpenFile={goToFile}
+              onAsk={onAsk}
+            />
           ) : view === "blast-radius" ? (
-            <GuideBlastRadius
-              blastRadius={guide.blastRadius ?? null}
-              stopIndexFor={stopIndexFor}
-              onOpenStop={goTo}
-              onAsk={onAskAboutCard}
-            />
+            <GuideBlastRadius blastRadius={guide.blastRadius ?? null} {...mapActions} />
           ) : view === "architecture" ? (
-            <GuideArchitecture
-              architecture={guide.architecture ?? null}
-              stopIndexFor={stopIndexFor}
-              onOpenStop={goTo}
-              onAsk={onAskAboutCard}
-            />
+            <GuideArchitecture architecture={guide.architecture ?? null} {...mapActions} />
           ) : stop === null ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="p-4 text-sm text-muted-foreground">
               <T>This change has no files to tour.</T>
             </p>
           ) : (
-            <GuideStop
-              key={view}
+            <GuideLayer
+              key={`${guide.generatedAt}:${view}`}
+              ref={layerRef}
               stop={stop}
+              stopNumber={view + 1}
+              stale={stale}
               neededBy={stopNumbersNeeding(guide.stops, view + 1)}
               nextTitle={guide.stops[view + 1]?.title ?? null}
               files={diff.files}
               loadDiffFiles={loadDiffFiles}
               diffLoading={diff.loading}
+              filesViewed={filesViewed}
               commenting={commenting}
+              fileReviews={guide.fileReviews}
+              initialFile={fileToShow}
+              sideBySide={diffLayout === "split"}
+              contextOpen={contextOpen}
+              onAllFilesViewed={() => markRead(view)}
               onNext={() => step(1)}
               onOpenStop={(stopNumber) => goTo(stopNumber - 1)}
-              onAsk={onAsk === null ? null : (question) => onAsk(view, question)}
+              onAsk={onAsk === null ? null : (question, lines) => onAsk(view, question, lines)}
               onFinish={
                 onFinish === null
                   ? null
                   : () => {
-                      update((current) => ({ seen: new Set(current.seen).add(view) }));
+                      markRead(view);
                       onFinish();
                     }
               }

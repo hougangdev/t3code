@@ -10,7 +10,10 @@ import {
   blastRadiusMap,
   firstStopShowing,
   guideViews,
-  layoutGuideMap,
+  layoutArchitectureMap,
+  layoutBlastRadiusMap,
+  stackTests,
+  type GuideMapBox,
   stepGuideView,
   stopNumbersNeeding,
 } from "./reviewGuideMap.ts";
@@ -136,17 +139,79 @@ it("places a caller's system before the system it calls, even when systems call 
   expect(new Set(Object.values(columns([...architecture.links, back]))).size).toBe(2);
 });
 
-it("lays groups side by side when they fit and stacks them inside a narrow width", () => {
-  const map = blastRadiusMap(blastRadius);
-  const wide = layoutGuideMap(map, 1200);
-  const [clock, retry, client] = ["clock", "retry", "client"].map((id) => wide.cards.get(id)!);
-  expect(clock!.y).toBe(retry!.y);
-  expect(clock!.x).toBeLessThan(retry!.x);
-  expect(retry!.x).toBeLessThan(client!.x);
+const overlap = (a: GuideMapBox, b: GuideMapBox) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
-  const narrow = layoutGuideMap(map, 360);
-  expect(narrow.width).toBe(360);
-  for (const card of narrow.cards.values()) expect(card.x + card.width).toBeLessThanOrEqual(360);
-  expect(narrow.cards.get("clock")!.y).toBeLessThan(narrow.cards.get("retry")!.y);
-  expect(narrow.cards.get("retry")!.y).toBeLessThan(narrow.cards.get("client")!.y);
+const expectNoOverlap = (boxes: ReadonlyArray<GuideMapBox>) => {
+  boxes.forEach((box, index) => {
+    for (const other of boxes.slice(index + 1)) expect(overlap(box, other)).toBe(false);
+  });
+};
+
+it("lays the blast radius out from what uses the change to what the change uses", () => {
+  const layout = layoutBlastRadiusMap(blastRadiusMap(blastRadius));
+  const [client, retry, clock] = ["client", "retry", "clock"].map((id) => layout.cards.get(id)!);
+  expect(client!.x + client!.width).toBeLessThan(retry!.x);
+  expect(retry!.x + retry!.width).toBeLessThan(clock!.x);
+  expectNoOverlap([
+    ...layout.cards.values(),
+    ...[...layout.links.values()].map((line) => line.label),
+  ]);
+});
+
+it("starts the blast radius at the change when nothing uses it", () => {
+  const map = blastRadiusMap({
+    nodes: blastRadius.nodes.filter((entry) => entry.role !== "dependent"),
+    links: blastRadius.links.slice(0, 1),
+  });
+  expect(layoutBlastRadiusMap(map).cards.get("retry")!.x).toBe(0);
+});
+
+it("stacks several tests into one card and keeps a single test as it is", () => {
+  const citation = { path: "a.test.ts", start: 3, end: 3, code: "retry();" };
+  const tested = (count: number) =>
+    blastRadiusMap({
+      nodes: [
+        ...blastRadius.nodes,
+        ...Array.from({ length: count }, (_, index) => node(`test${index}`, "test")),
+      ],
+      links: Array.from({ length: count }, (_, index) => ({
+        from: `test${index}`,
+        to: "retry",
+        label: `checks ${index}`,
+        citation: index === 1 ? citation : null,
+      })),
+    });
+  expect(stackTests(tested(1))).toEqual(tested(1));
+
+  const stacked = stackTests(tested(3));
+  const tests = stacked.groups.find((group) => group.id === "test")!.cards;
+  expect(tests.map((card) => [card.name, card.stacked])).toEqual([["3 tests", true]]);
+  expect(stacked.links).toHaveLength(1);
+  expect(stacked.links[0]).toMatchObject({ to: "retry", citation });
+});
+
+it("keeps architecture parts apart and inside their system", () => {
+  const map = architectureMap(architecture, "changes");
+  const layout = layoutArchitectureMap(map);
+  expectNoOverlap([...layout.cards.values()]);
+  expectNoOverlap([...layout.groups.values()]);
+  for (const group of map.groups) {
+    const system = layout.groups.get(group.id)!;
+    for (const { id } of group.cards) {
+      const card = layout.cards.get(id)!;
+      expect(card.x).toBeGreaterThan(system.x);
+      expect(card.x + card.width).toBeLessThan(system.x + system.width);
+      expect(card.y).toBeGreaterThan(system.y);
+      expect(card.y + card.height).toBeLessThan(system.y + system.height);
+    }
+  }
+});
+
+it("draws every connection of the before and after views from the layout of what changed", () => {
+  const layout = layoutArchitectureMap(architectureMap(architecture, "changes"));
+  for (const view of ["before", "after"] as const) {
+    const map = architectureMap(architecture, view);
+    expect(map.links.every((link) => layout.links.has(link.id))).toBe(true);
+  }
 });

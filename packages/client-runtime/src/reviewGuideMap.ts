@@ -6,7 +6,7 @@ import type {
   PullRequestReviewGuideCitation,
   PullRequestReviewGuideStop,
 } from "@t3tools/contracts/pullRequestReviewGuide";
-import { mSource, msg } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { stepTourPosition, stopFilePaths } from "./reviewGuideTour.ts";
@@ -52,11 +52,13 @@ export interface GuideMapCard {
   readonly summary: string;
   readonly status: PullRequestReviewGuideChangeStatus;
   readonly paths: ReadonlyArray<string>;
+  readonly stacked?: true;
 }
 
-interface GuideMapGroup {
+export interface GuideMapGroup {
   readonly id: string;
   readonly title: string;
+  readonly kind?: string;
   readonly column: number;
   readonly cards: ReadonlyArray<GuideMapCard>;
 }
@@ -79,17 +81,22 @@ export type ArchitectureView = "changes" | "before" | "after";
 
 const HIDDEN_STATUS = { changes: null, before: "added", after: "removed" } as const;
 
-function systemColumns(architecture: PullRequestReviewGuideArchitecture): Map<string, number> {
-  const systemOf = new Map(
-    architecture.components.map((component) => [component.id, component.systemId]),
-  );
-  const columns = new Map(architecture.systems.map((system) => [system.id, 0]));
-  for (let round = 1; round < architecture.systems.length; round += 1) {
-    for (const link of architecture.links) {
-      const from = systemOf.get(link.from);
-      const to = systemOf.get(link.to);
-      if (from === undefined || to === undefined || from === to) continue;
-      columns.set(to, Math.max(columns.get(to) ?? 0, (columns.get(from) ?? 0) + 1));
+interface Connection {
+  readonly from: string;
+  readonly to: string;
+}
+
+function callerFirstColumns(
+  ids: ReadonlyArray<string>,
+  connections: ReadonlyArray<Connection>,
+): Map<string, number> {
+  const columns = new Map(ids.map((id) => [id, 0]));
+  for (let round = 1; round < ids.length; round += 1) {
+    for (const { from, to } of connections) {
+      const fromColumn = columns.get(from);
+      const toColumn = columns.get(to);
+      if (fromColumn === undefined || toColumn === undefined || from === to) continue;
+      columns.set(to, Math.max(toColumn, fromColumn + 1));
     }
   }
   const used = [...new Set(columns.values())].sort((a, b) => a - b);
@@ -105,31 +112,42 @@ export function architectureMap(
     view === "changes" ? status : "unchanged";
   const components = architecture.components.filter((component) => component.status !== hidden);
   const shown = new Set(components.map((component) => component.id));
-  const columns = systemColumns(architecture);
+  const systemOf = new Map(
+    architecture.components.map((component) => [component.id, component.systemId]),
+  );
+  const columns = callerFirstColumns(
+    architecture.systems.map((system) => system.id),
+    architecture.links.map(({ from, to }) => ({
+      from: systemOf.get(from)!,
+      to: systemOf.get(to)!,
+    })),
+  );
   return {
     groups: architecture.systems
-      .map((system) => ({
-        id: system.id,
-        title: system.name,
-        column: columns.get(system.id) ?? 0,
+      .map(({ id, name, kind }) => ({
+        id,
+        title: name,
+        ...(kind === undefined ? {} : { kind }),
+        column: columns.get(id) ?? 0,
         cards: components
-          .filter((component) => component.systemId === system.id)
+          .filter((component) => component.systemId === id)
           .map((component) => ({ ...component, status: shownStatus(component.status) })),
       }))
       .filter((group) => group.cards.length > 0),
     links: architecture.links
+      .map((link, index) => ({ ...link, id: `${index}` }))
       .filter((link) => link.status !== hidden && shown.has(link.from) && shown.has(link.to))
-      .map((link, index) => ({ ...link, id: `${index}`, status: shownStatus(link.status) })),
+      .map((link) => ({ ...link, status: shownStatus(link.status) })),
   };
 }
 
 type BlastRadiusNode = PullRequestReviewGuideBlastRadius["nodes"][number];
 
 const BLAST_RADIUS_GROUPS = [
-  { id: "dependency", title: msg("Uses"), column: 0, roles: ["dependency"] },
+  { id: "dependent", title: msg("Used by"), column: 0, roles: ["dependent"] },
+  { id: "test", title: msg("Tests"), column: 0, roles: ["test"] },
   { id: "changed", title: msg("Changed"), column: 1, roles: ["added", "changed", "removed"] },
-  { id: "dependent", title: msg("Used by"), column: 2, roles: ["dependent"] },
-  { id: "test", title: msg("Tests"), column: 2, roles: ["test"] },
+  { id: "dependency", title: msg("Uses"), column: 2, roles: ["dependency"] },
 ] as const satisfies ReadonlyArray<{
   readonly id: string;
   readonly title: string;
@@ -150,18 +168,20 @@ export function blastRadiusMap(
   blastRadius: PullRequestReviewGuideBlastRadius,
   resolve: M = mSource,
 ): GuideMap {
+  const groups = BLAST_RADIUS_GROUPS.map(({ roles, title, ...group }) => ({
+    ...group,
+    title: resolve(title),
+    cards: blastRadius.nodes
+      .filter((node) => (roles as ReadonlyArray<string>).includes(node.role))
+      .map(({ path, role, ...node }) => ({
+        ...node,
+        status: NODE_STATUS[role],
+        paths: path === null ? [] : [path],
+      })),
+  })).filter((group) => group.cards.length > 0);
+  const usedColumns = [...new Set(groups.map((group) => group.column))];
   return {
-    groups: BLAST_RADIUS_GROUPS.map(({ roles, title, ...group }) => ({
-      ...group,
-      title: resolve(title),
-      cards: blastRadius.nodes
-        .filter((node) => (roles as ReadonlyArray<string>).includes(node.role))
-        .map(({ path, role, ...node }) => ({
-          ...node,
-          status: NODE_STATUS[role],
-          paths: path === null ? [] : [path],
-        })),
-    })).filter((group) => group.cards.length > 0),
+    groups: groups.map((group) => ({ ...group, column: usedColumns.indexOf(group.column) })),
     links: blastRadius.links.map((link, index) => ({
       ...link,
       id: `${index}`,
@@ -170,17 +190,52 @@ export function blastRadiusMap(
   };
 }
 
-const CARD = { width: 176, height: 52, gap: 12 } as const;
-const ROW = { height: 36, gap: 8 } as const;
-const GROUP = { padding: 12, title: 26, gap: 20 } as const;
-const COLUMN_WIDTH = CARD.width + GROUP.padding * 2;
-const COLUMN_GAP = 112;
-const LOOP_REACH = 36;
-const LOOP_ROOM = 28;
-const STACKED_LOOP_REACH = { nearest: 28, farthest: 84 } as const;
-const STACKED_LOOP_ROOM = 56;
+const STACKED_TESTS_ID = "stacked-tests";
 
-interface GuideMapBox {
+export function stackTests(map: GuideMap, resolve: M = mSource): GuideMap {
+  const tests = map.groups.find((group) => group.id === "test")?.cards ?? [];
+  if (tests.length < 2) return map;
+  const testIds = new Set(tests.map((card) => card.id));
+  const count = tests.length;
+  const stacked: GuideMapCard = {
+    id: STACKED_TESTS_ID,
+    name: resolve(
+      msg`${plural({ count }, { one: part`${{ count }} test`, other: part`${{ count }} tests` })}`,
+    ),
+    kind: "",
+    summary: "",
+    status: "unchanged",
+    paths: [...new Set(tests.flatMap((card) => card.paths))],
+    stacked: true,
+  };
+  const end = (id: string) => (testIds.has(id) ? STACKED_TESTS_ID : id);
+  const links = new Map<string, GuideMapLink>();
+  for (const link of map.links) {
+    const from = end(link.from);
+    const to = end(link.to);
+    if (from === to) continue;
+    const key = from === link.from && to === link.to ? link.id : `${from}:${to}`;
+    const kept = links.get(key);
+    links.set(
+      key,
+      kept === undefined
+        ? { ...link, id: key, from, to }
+        : {
+            ...kept,
+            label: resolve(msg("Covered by several tests")),
+            citation: kept.citation ?? link.citation ?? null,
+          },
+    );
+  }
+  return {
+    groups: map.groups.map((group) =>
+      group.id === "test" ? { ...group, cards: [stacked] } : group,
+    ),
+    links: [...links.values()],
+  };
+}
+
+export interface GuideMapBox {
   readonly x: number;
   readonly y: number;
   readonly width: number;
@@ -192,124 +247,501 @@ interface Point {
   readonly y: number;
 }
 
-interface GuideMapLine {
+export interface GuideMapLine {
   readonly path: string;
-  readonly labelAt: { readonly nearFrom: Point; readonly nearTo: Point } | null;
+  readonly label: GuideMapBox;
 }
 
-interface GuideMapLayout {
-  readonly stacked: boolean;
-  readonly width: number;
-  readonly height: number;
+export interface GuideMapLayout {
+  readonly bounds: GuideMapBox;
   readonly groups: ReadonlyMap<string, GuideMapBox>;
   readonly cards: ReadonlyMap<string, GuideMapBox>;
   readonly links: ReadonlyMap<string, GuideMapLine>;
 }
 
-type CardSize = Pick<typeof CARD, "height" | "gap"> | typeof ROW;
+const center = (box: GuideMapBox): Point => ({
+  x: box.x + box.width / 2,
+  y: box.y + box.height / 2,
+});
 
-function groupHeight(group: GuideMapGroup, card: CardSize): number {
-  return GROUP.title + GROUP.padding + group.cards.length * (card.height + card.gap) - card.gap;
+function orderByNeighbours(
+  ids: ReadonlyArray<string>,
+  connections: ReadonlyArray<Connection>,
+  placed: ReadonlyMap<string, number>,
+): ReadonlyArray<string> {
+  const position = (id: string, index: number) => {
+    const neighbours = connections.flatMap(({ from, to }) =>
+      from === id ? (placed.get(to) ?? []) : to === id ? (placed.get(from) ?? []) : [],
+    );
+    return neighbours.length === 0
+      ? index
+      : neighbours.reduce((sum, value) => sum + value, 0) / neighbours.length;
+  };
+  return ids
+    .map((id, index) => ({ id, position: position(id, index) }))
+    .sort((a, b) => a.position - b.position)
+    .map(({ id }) => id);
 }
 
-function columnHeight(groups: ReadonlyArray<GuideMapGroup>, card: CardSize): number {
+const COMPONENT = { width: 236, height: 148, gapX: 168, gapY: 60 } as const;
+const SYSTEM = { padding: 20, title: 48, gapX: 132, gapY: 40 } as const;
+const COMPONENT_LABEL = { width: 104, height: 34 } as const;
+const CORNER = 10;
+const LANE_STEP = 14;
+const LANE_CLEARANCE = 20;
+const MAX_COMPONENT_COLUMNS = 3;
+
+interface SystemShape {
+  readonly columns: ReadonlyArray<ReadonlyArray<string>>;
+  readonly width: number;
+  readonly height: number;
+}
+
+function stackHeight(count: number): number {
+  return count * COMPONENT.height + Math.max(count - 1, 0) * COMPONENT.gapY;
+}
+
+function shapeSystem(
+  group: GuideMapGroup,
+  links: ReadonlyArray<GuideMapLink>,
+  placed: Map<string, number>,
+): SystemShape {
+  const ids = group.cards.map((card) => card.id);
+  const columnOf = callerFirstColumns(ids, links);
+  const columnCount = Math.min(Math.max(...columnOf.values()) + 1, MAX_COMPONENT_COLUMNS);
+  const columns = Array.from({ length: columnCount }, (_, column) => {
+    const ordered = orderByNeighbours(
+      ids.filter((id) => Math.min(columnOf.get(id)!, columnCount - 1) === column),
+      links,
+      placed,
+    );
+    ordered.forEach((id, index) => placed.set(id, index));
+    return ordered;
+  });
+  return {
+    columns,
+    width: SYSTEM.padding * 2 + columnCount * COMPONENT.width + (columnCount - 1) * COMPONENT.gapX,
+    height:
+      SYSTEM.title +
+      SYSTEM.padding +
+      Math.max(...columns.map((column) => stackHeight(column.length))),
+  };
+}
+
+function roundedPath(points: ReadonlyArray<Point>): string {
+  const [first, ...rest] = points;
+  const commands = [`M ${first!.x} ${first!.y}`];
+  rest.forEach((point, index) => {
+    const previous = points[index]!;
+    const next = rest[index + 1];
+    if (next === undefined) {
+      commands.push(`L ${point.x} ${point.y}`);
+      return;
+    }
+    const lengthIn = Math.hypot(point.x - previous.x, point.y - previous.y);
+    const lengthOut = Math.hypot(next.x - point.x, next.y - point.y);
+    const radius = Math.min(CORNER, lengthIn / 2, lengthOut / 2);
+    if (radius < 1) {
+      commands.push(`L ${point.x} ${point.y}`);
+      return;
+    }
+    const towards = (target: Point, length: number) => ({
+      x: point.x + ((target.x - point.x) / length) * radius,
+      y: point.y + ((target.y - point.y) / length) * radius,
+    });
+    const enter = towards(previous, lengthIn);
+    const leave = towards(next, lengthOut);
+    commands.push(`L ${enter.x} ${enter.y}`, `Q ${point.x} ${point.y} ${leave.x} ${leave.y}`);
+  });
+  return commands.join(" ");
+}
+
+function crossesBox(from: Point, to: Point, box: GuideMapBox): boolean {
   return (
-    groups.reduce((total, group) => total + groupHeight(group, card), 0) +
-    Math.max(groups.length - 1, 0) * GROUP.gap
+    Math.min(from.x, to.x) < box.x + box.width &&
+    Math.max(from.x, to.x) > box.x &&
+    Math.min(from.y, to.y) < box.y + box.height &&
+    Math.max(from.y, to.y) > box.y
   );
 }
 
-function curvePath(from: Point, fromControl: Point, toControl: Point, to: Point): string {
-  return `M ${from.x} ${from.y} C ${fromControl.x} ${fromControl.y}, ${toControl.x} ${toControl.y}, ${to.x} ${to.y}`;
+type CardSide = "left" | "right" | "top" | "bottom";
+
+function linkSides(
+  from: GuideMapBox,
+  to: GuideMapBox,
+  boxes: ReadonlyArray<GuideMapBox>,
+): readonly [CardSide, CardSide] {
+  if (to.x >= from.x + from.width) return ["right", "left"];
+  if (to.x + to.width <= from.x) return ["left", "right"];
+  const down = to.y > from.y;
+  const blocked = boxes.some(
+    (box) => box !== from && box !== to && crossesBox(center(from), center(to), box),
+  );
+  if (blocked) return ["right", "right"];
+  return down ? ["bottom", "top"] : ["top", "bottom"];
 }
 
-function loopBeside(from: GuideMapBox, to: GuideMapBox, reach: number): GuideMapLine {
-  const x = from.x + from.width;
-  const fromY = from.y + from.height / 2;
-  const toY = to.y + to.height / 2;
-  return {
-    path: curvePath(
-      { x, y: fromY },
-      { x: x + reach, y: fromY },
-      { x: x + reach, y: toY },
-      { x, y: toY },
-    ),
-    labelAt: null,
-  };
+function componentRoutes(
+  start: Point,
+  end: Point,
+  sides: readonly [CardSide, CardSide],
+  lane: number,
+  boxes: ReadonlyArray<GuideMapBox>,
+): ReadonlyArray<ReadonlyArray<Point>> {
+  const elbowAt = (x: number) => [start, { x, y: start.y }, { x, y: end.y }, end];
+  if (sides[0] === "bottom" || sides[0] === "top") {
+    if (start.x === end.x) return [[start, end]];
+    const y = (start.y + end.y) / 2;
+    return [[start, { x: start.x, y }, { x: end.x, y }, end]];
+  }
+  if (sides[0] === sides[1]) {
+    return [elbowAt(Math.max(start.x, end.x) + COMPONENT.gapX / 3 + lane)];
+  }
+  const direction = sides[0] === "right" ? 1 : -1;
+  const reach = (direction * COMPONENT.gapX) / 2;
+  const nearEnd = end.x - reach + lane;
+  const nearStart = start.x + reach + lane;
+  const detours = [
+    Math.min(...boxes.map((box) => box.y)) - SYSTEM.title - LANE_CLEARANCE + lane,
+    ...boxes.map((box) => box.y + box.height + COMPONENT.gapY / 2 + lane / 2),
+  ].map((y) => [
+    start,
+    { x: nearStart, y: start.y },
+    { x: nearStart, y },
+    { x: nearEnd, y },
+    { x: nearEnd, y: end.y },
+    end,
+  ]);
+  return [elbowAt(nearEnd), elbowAt(nearStart), ...detours];
 }
 
-function curveAcross(from: GuideMapBox, to: GuideMapBox): GuideMapLine {
-  const forward = to.x > from.x;
-  const start = {
-    x: forward ? from.x + from.width : from.x,
-    y: from.y + from.height / 2,
-  };
-  const end = { x: forward ? to.x : to.x + to.width, y: to.y + to.height / 2 };
-  const middle = (start.x + end.x) / 2;
-  const at = (share: number) => {
-    const eased = 3 * share ** 2 - 2 * share ** 3;
+function routeCost(points: ReadonlyArray<Point>, boxes: ReadonlyArray<GuideMapBox>): number {
+  let crossings = 0;
+  let length = 0;
+  points.slice(1).forEach((point, index) => {
+    const previous = points[index]!;
+    length += Math.abs(point.x - previous.x) + Math.abs(point.y - previous.y);
+    crossings += boxes.filter((box) => crossesBox(previous, point, box)).length;
+  });
+  return crossings * 100_000 + length;
+}
+
+function labelPoint(points: ReadonlyArray<Point>): Point {
+  let longest = { from: points[0]!, to: points[1]!, length: -1 };
+  points.slice(1).forEach((to, index) => {
+    const from = points[index]!;
+    const vertical = from.x === to.x;
+    const length = vertical ? Math.abs(to.y - from.y) : 0;
+    if (length > longest.length) longest = { from, to, length };
+  });
+  if (longest.length >= COMPONENT_LABEL.height) {
     return {
-      x: start.x + (end.x - start.x) * (1.5 * share * (1 - share) + share ** 3),
-      y: start.y + (end.y - start.y) * eased,
+      x: (longest.from.x + longest.to.x) / 2,
+      y: (longest.from.y + longest.to.y) / 2,
+    };
+  }
+  const start = points[0]!;
+  const end = points.at(-1)!;
+  return { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+}
+
+function spreadPorts(
+  links: ReadonlyArray<GuideMapLink>,
+  cards: ReadonlyMap<string, GuideMapBox>,
+): ReadonlyMap<
+  string,
+  { readonly start: Point; readonly end: Point; readonly sides: readonly [CardSide, CardSide] }
+> {
+  const boxes = [...cards.values()];
+  const sides = new Map(
+    links.map((link) => [link.id, linkSides(cards.get(link.from)!, cards.get(link.to)!, boxes)]),
+  );
+  const endsAt = new Map<string, Array<{ readonly linkId: string; readonly other: Point }>>();
+  const portKey = (cardId: string, side: CardSide) => `${side}:${cardId}`;
+  for (const link of links) {
+    const [fromSide, toSide] = sides.get(link.id)!;
+    for (const [cardId, side, otherId] of [
+      [link.from, fromSide, link.to],
+      [link.to, toSide, link.from],
+    ] as const) {
+      const key = portKey(cardId, side);
+      const other = center(cards.get(otherId)!);
+      endsAt.set(key, [...(endsAt.get(key) ?? []), { linkId: link.id, other }]);
+    }
+  }
+  const port = (linkId: string, cardId: string, side: CardSide): Point => {
+    const box = cards.get(cardId)!;
+    const horizontal = side === "top" || side === "bottom";
+    const ends = [...endsAt.get(portKey(cardId, side))!].sort((a, b) =>
+      horizontal ? a.other.x - b.other.x : a.other.y - b.other.y,
+    );
+    const share = (ends.findIndex((end) => end.linkId === linkId) + 1) / (ends.length + 1);
+    if (horizontal) {
+      return {
+        x: box.x + box.width * share,
+        y: side === "top" ? box.y : box.y + box.height,
+      };
+    }
+    return {
+      x: side === "left" ? box.x : box.x + box.width,
+      y: box.y + box.height * share,
     };
   };
+  return new Map(
+    links.map((link) => {
+      const linkedSides = sides.get(link.id)!;
+      return [
+        link.id,
+        {
+          start: port(link.id, link.from, linkedSides[0]),
+          end: port(link.id, link.to, linkedSides[1]),
+          sides: linkedSides,
+        },
+      ];
+    }),
+  );
+}
+
+function boxAround(point: Point, size: { readonly width: number; readonly height: number }) {
+  return { x: point.x - size.width / 2, y: point.y - size.height / 2, ...size };
+}
+
+function clearOf(label: GuideMapBox, taken: ReadonlyArray<GuideMapBox>): GuideMapBox {
+  const overlaps = (candidate: GuideMapBox) =>
+    taken.some((box) =>
+      crossesBox(
+        { x: candidate.x, y: candidate.y },
+        { x: candidate.x + candidate.width, y: candidate.y + candidate.height },
+        box,
+      ),
+    );
+  for (let step = 0; step < 12; step += 1) {
+    const offset = Math.ceil(step / 2) * (label.height / 2 + 4) * (step % 2 === 0 ? 1 : -1);
+    const candidate = { ...label, y: label.y + offset };
+    if (!overlaps(candidate)) return candidate;
+  }
+  return label;
+}
+
+function boundsOf(layout: Omit<GuideMapLayout, "bounds">): GuideMapBox {
+  const boxes = [
+    ...layout.groups.values(),
+    ...layout.cards.values(),
+    ...[...layout.links.values()].map((line) => line.label),
+  ];
+  const x = Math.min(0, ...boxes.map((box) => box.x));
+  const y = Math.min(0, ...boxes.map((box) => box.y));
   return {
-    path: curvePath(start, { x: middle, y: start.y }, { x: middle, y: end.y }, end),
-    labelAt: { nearFrom: at(0.35), nearTo: at(0.65) },
+    x,
+    y,
+    width: Math.max(0, ...boxes.map((box) => box.x + box.width)) - x,
+    height: Math.max(0, ...boxes.map((box) => box.y + box.height)) - y,
   };
 }
 
-export function layoutGuideMap(map: GuideMap, availableWidth: number): GuideMapLayout {
+export function layoutArchitectureMap(map: GuideMap): GuideMapLayout {
+  const placed = new Map<string, number>();
   const columnCount = Math.max(0, ...map.groups.map((group) => group.column + 1));
-  const acrossWidth =
-    columnCount * COLUMN_WIDTH + Math.max(columnCount - 1, 0) * COLUMN_GAP + LOOP_ROOM;
-  const stacked = acrossWidth > availableWidth;
-  const card: CardSize = stacked ? ROW : CARD;
-  const columns = stacked
-    ? [[...map.groups].sort((a, b) => a.column - b.column)]
-    : Array.from({ length: columnCount }, (_, column) =>
-        map.groups.filter((group) => group.column === column),
-      );
-  const groupWidth = stacked
-    ? Math.max(availableWidth - STACKED_LOOP_ROOM, COLUMN_WIDTH)
-    : COLUMN_WIDTH;
-  const height = Math.max(0, ...columns.map((column) => columnHeight(column, card)));
+  const systemColumns = Array.from({ length: columnCount }, (_, column) =>
+    map.groups
+      .filter((group) => group.column === column)
+      .map((group) => ({ group, shape: shapeSystem(group, map.links, placed) })),
+  );
+  const columnHeights = systemColumns.map(
+    (column) =>
+      column.reduce((total, { shape }) => total + shape.height, 0) +
+      Math.max(column.length - 1, 0) * SYSTEM.gapY,
+  );
+  const height = Math.max(0, ...columnHeights);
 
   const groups = new Map<string, GuideMapBox>();
   const cards = new Map<string, GuideMapBox>();
-  columns.forEach((column, columnIndex) => {
-    const x = columnIndex * (COLUMN_WIDTH + COLUMN_GAP);
-    let y = (height - columnHeight(column, card)) / 2;
-    for (const group of column) {
-      const box = { x, y, width: groupWidth, height: groupHeight(group, card) };
-      groups.set(group.id, box);
-      group.cards.forEach(({ id }, index) => {
-        cards.set(id, {
-          x: x + GROUP.padding,
-          y: y + GROUP.title + index * (card.height + card.gap),
-          width: groupWidth - GROUP.padding * 2,
-          height: card.height,
-        });
+  let x = 0;
+  systemColumns.forEach((column, columnIndex) => {
+    const width = Math.max(0, ...column.map(({ shape }) => shape.width));
+    let y = (height - columnHeights[columnIndex]!) / 2;
+    for (const { group, shape } of column) {
+      groups.set(group.id, { x, y, width, height: shape.height });
+      const inner = shape.height - SYSTEM.title - SYSTEM.padding;
+      shape.columns.forEach((ids, index) => {
+        const top = y + SYSTEM.title + (inner - stackHeight(ids.length)) / 2;
+        ids.forEach((id, row) =>
+          cards.set(id, {
+            x: x + SYSTEM.padding + index * (COMPONENT.width + COMPONENT.gapX),
+            y: top + row * (COMPONENT.height + COMPONENT.gapY),
+            width: COMPONENT.width,
+            height: COMPONENT.height,
+          }),
+        );
       });
-      y += box.height + GROUP.gap;
+      y += shape.height + SYSTEM.gapY;
+    }
+    x += width + SYSTEM.gapX;
+  });
+
+  const ports = spreadPorts(map.links, cards);
+  const boxes = [...cards.values()];
+  const links = new Map<string, GuideMapLine>();
+  const labels: Array<GuideMapBox> = [];
+  map.links.forEach((link, index) => {
+    const { start, end, sides } = ports.get(link.id)!;
+    const lane = ((index % 5) - 2) * LANE_STEP;
+    const route = componentRoutes(start, end, sides, lane, boxes).reduce((best, candidate) =>
+      routeCost(candidate, boxes) < routeCost(best, boxes) ? candidate : best,
+    );
+    const label = clearOf(boxAround(labelPoint(route), COMPONENT_LABEL), [...labels, ...boxes]);
+    labels.push(label);
+    links.set(link.id, { path: roundedPath(route), label });
+  });
+  return { bounds: boundsOf({ groups, cards, links }), groups, cards, links };
+}
+
+const NODE = { width: 224, height: 92, gapY: 28, title: 28 } as const;
+const NODE_LABEL = { width: 184, height: 60, gapY: 12 } as const;
+const NODE_GAP = NODE_LABEL.width + 76;
+
+function spreadDown(
+  wanted: ReadonlyArray<{ readonly id: string; readonly y: number }>,
+): ReadonlyMap<string, number> {
+  const step = NODE_LABEL.height + NODE_LABEL.gapY;
+  const sorted = [...wanted].sort((a, b) => a.y - b.y);
+  let previous = Number.NEGATIVE_INFINITY;
+  const tops = sorted.map(({ y }) => {
+    previous = Math.max(y, previous + step);
+    return previous;
+  });
+  const drift =
+    sorted.reduce((total, { y }, index) => total + tops[index]! - y, 0) /
+    Math.max(sorted.length, 1);
+  return new Map(sorted.map(({ id }, index) => [id, tops[index]! - drift]));
+}
+
+const CHANGED_GROUP = "changed";
+
+function splitChangedCards(map: GuideMap): ReadonlyMap<string, number> {
+  const changed = map.groups.find((group) => group.id === CHANGED_GROUP);
+  const ids = changed?.cards.map((card) => card.id) ?? [];
+  const steps = callerFirstColumns(ids, map.links);
+  const extraColumns = Math.min(Math.max(0, ...steps.values()), 1);
+  return new Map(
+    map.groups.flatMap((group) =>
+      group.cards.map((card) => {
+        const extra =
+          group === changed
+            ? Math.min(steps.get(card.id)!, 1)
+            : group.column > (changed?.column ?? 0)
+              ? extraColumns
+              : 0;
+        return [card.id, group.column + extra] as const;
+      }),
+    ),
+  );
+}
+
+export function layoutBlastRadiusMap(map: GuideMap): GuideMapLayout {
+  const columnOf = splitChangedCards(map);
+  const columnCount = Math.max(0, ...columnOf.values()) + 1;
+  const changedColumn = map.groups.find((group) => group.id === CHANGED_GROUP)?.column ?? 0;
+  const placed = new Map<string, number>();
+  const orderColumn = (column: number) => {
+    const ordered = map.groups
+      .map((group) => ({
+        group,
+        ids: orderByNeighbours(
+          group.cards.map((card) => card.id).filter((id) => columnOf.get(id) === column),
+          map.links,
+          placed,
+        ),
+      }))
+      .filter(({ ids }) => ids.length > 0);
+    ordered.flatMap(({ ids }) => ids).forEach((id, index) => placed.set(id, index));
+    return ordered;
+  };
+  const allColumns = Array.from({ length: columnCount }, (_, column) => column);
+  const rightwards = allColumns.slice(changedColumn).map(orderColumn);
+  const columns = [...allColumns.slice(0, changedColumn).map(orderColumn), ...rightwards];
+  const groupHeight = (count: number) => NODE.title + count * (NODE.height + NODE.gapY);
+  const columnHeights = columns.map((column) =>
+    column.reduce((total, { ids }) => total + groupHeight(ids.length), 0),
+  );
+  const height = Math.max(0, ...columnHeights);
+  const groups = new Map<string, GuideMapBox>();
+  const cards = new Map<string, GuideMapBox>();
+  const columnX = (column: number) => column * (NODE.width + NODE_GAP);
+  columns.forEach((column, columnIndex) => {
+    const x = columnX(columnIndex);
+    let y = (height - columnHeights[columnIndex]!) / 2;
+    for (const { group, ids } of column) {
+      if (!groups.has(group.id)) {
+        groups.set(group.id, { x, y, width: NODE.width, height: NODE.title });
+      }
+      ids.forEach((id, index) =>
+        cards.set(id, {
+          x,
+          y: y + NODE.title + index * (NODE.height + NODE.gapY),
+          width: NODE.width,
+          height: NODE.height,
+        }),
+      );
+      y += groupHeight(ids.length);
     }
   });
 
-  const line = (from: GuideMapBox, to: GuideMapBox): GuideMapLine => {
-    if (from.x !== to.x) return curveAcross(from, to);
-    if (!stacked) return loopBeside(from, to, LOOP_REACH);
-    const { nearest, farthest } = STACKED_LOOP_REACH;
-    const span = Math.abs(to.y - from.y) / height;
-    return loopBeside(from, to, nearest + (farthest - nearest) * span);
+  const gapOf = (link: GuideMapLink) => {
+    const from = columnOf.get(link.from)!;
+    const to = columnOf.get(link.to)!;
+    return from === to ? Math.min(from, Math.max(columnCount - 2, 0)) : Math.min(from, to);
   };
-  return {
-    stacked,
-    width: stacked ? groupWidth + STACKED_LOOP_ROOM : acrossWidth,
-    height,
-    groups,
-    cards,
-    links: new Map(
-      map.links.map(({ id, from, to }) => [id, line(cards.get(from)!, cards.get(to)!)]),
-    ),
-  };
+  const labelTops = new Map(
+    Array.from({ length: Math.max(columnCount - 1, 1) }, (_, gap) =>
+      spreadDown(
+        map.links
+          .filter((link) => gapOf(link) === gap)
+          .map((link) => ({
+            id: link.id,
+            y:
+              (center(cards.get(link.from)!).y + center(cards.get(link.to)!).y) / 2 -
+              NODE_LABEL.height / 2,
+          })),
+      ),
+    ).flatMap((tops) => [...tops]),
+  );
+  const links = new Map(
+    map.links.map((link) => {
+      const from = cards.get(link.from)!;
+      const to = cards.get(link.to)!;
+      const label = {
+        x: columnX(gapOf(link)) + NODE.width + (NODE_GAP - NODE_LABEL.width) / 2,
+        y: labelTops.get(link.id)!,
+        width: NODE_LABEL.width,
+        height: NODE_LABEL.height,
+      };
+      const middle = center(label);
+      const cardEdge = (box: GuideMapBox) => ({
+        x: box.x < label.x ? box.x + box.width : box.x,
+        y: center(box).y,
+      });
+      const labelEdge = (box: GuideMapBox) => ({
+        x: box.x < label.x ? label.x : label.x + label.width,
+        y: middle.y,
+      });
+      const [start, labelStart, labelEnd, end] = [
+        cardEdge(from),
+        labelEdge(from),
+        labelEdge(to),
+        cardEdge(to),
+      ];
+      const entersSameSide = from.x === to.x;
+      const nudge = entersSameSide ? NODE_LABEL.height / 4 : 0;
+      return [
+        link.id,
+        {
+          path: `M ${start.x} ${start.y - nudge} L ${labelStart.x} ${labelStart.y - nudge} M ${labelEnd.x} ${labelEnd.y + nudge} L ${end.x} ${end.y + nudge}`,
+          label,
+        },
+      ] as const;
+    }),
+  );
+  return { bounds: boundsOf({ groups, cards, links }), groups, cards, links };
 }

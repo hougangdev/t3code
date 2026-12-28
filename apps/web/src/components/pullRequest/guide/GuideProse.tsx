@@ -20,7 +20,8 @@ export function GuideProse({
   className?: string;
 }) {
   const context = useContext(GuideProseContext);
-  if (plain || context === null) return text;
+  if (plain) return text.replaceAll("`", "");
+  if (context === null) return text;
   return (
     <PullRequestMarkdown
       text={text}
