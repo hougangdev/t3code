@@ -131,7 +131,7 @@ export function reviewCommentContextLabel(
 const REVIEW_SECTION_TITLES: ReadonlyMap<string, string> = new Map([
   ["File comment", msg("File comment")],
   ["File excerpt", msg("File excerpt")],
-  ["Review guide", msg("Review guide")],
+  ["Review guide", msg("Lighthouse")],
 ]);
 
 /** A stored review comment `sectionTitle` for display; the record itself stays English. */

@@ -1228,6 +1228,7 @@ export const Composer = memo(function Composer(props: {
     codexFeedback: local.codexFeedback && !redirectsApproval,
     fork: local.handlesFork,
     freshSession: local.offersFreshSession && !redirectsApproval,
+    lighthouse: false,
   });
   const presentation = resolveComposerSendPresentation(
     {

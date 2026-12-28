@@ -1612,14 +1612,16 @@ const SETTINGS_ROWS = [
   },
   {
     id: "review-guides",
-    title: msg("Review guides (beta)"),
+    title: msg("Lighthouse (beta)"),
     to: "/settings/source-control",
-    searchTerms: [msg("pull request pr guided review guide tour beta experimental")],
+    searchTerms: [
+      msg("pull request pr guided review guide tour architecture blast radius beta experimental"),
+    ],
     environmentOnly: true,
   },
   {
     id: "review-guide-model",
-    title: msg("Review guide model"),
+    title: msg("Lighthouse model"),
     to: "/settings/source-control",
     // Hidden until review guides are on, so a search lands on the switch that shows it.
     targetId: "review-guides",
@@ -1629,7 +1631,7 @@ const SETTINGS_ROWS = [
   },
   {
     id: "review-guide-instructions",
-    title: msg("Review guide instructions"),
+    title: msg("Lighthouse instructions"),
     to: "/settings/source-control",
     targetId: "review-guides",
     searchTerms: [msg("pull request pr guided review guide preferences taste prompt custom")],

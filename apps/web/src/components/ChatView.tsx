@@ -109,6 +109,8 @@ import { resolveIdleCompaction } from "@t3tools/contracts/settings";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
+import { resolveDisplayedThreadPr } from "./ThreadStatusIndicators";
+import { useLighthouseCommand } from "./pullRequest/guide/useLighthouseCommand";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import {
   cancelHeldComposerSend,
@@ -3167,6 +3169,31 @@ export default function ChatView(props: ChatViewProps) {
     setKeepFullHistory(routeThreadKey, !keepFullHistory);
   };
   const toggleKeepFullHistoryStable = useStableCallback(toggleKeepFullHistory);
+  const detectedBranchPr = resolveDisplayedThreadPr({
+    threadBranch: activeThread?.branch ?? null,
+    gitStatus: gitStatusQuery.data ?? null,
+    linkedPullRequest: linkedThreadPullRequest,
+    pullRequests: activeThread?.pullRequests,
+  });
+  const runLighthouse = useLighthouseCommand({
+    environmentId,
+    threadRef: activeThreadRef,
+    pullRequest:
+      pullRequestPanelTarget ??
+      (detectedBranchPr !== null && activeProject && activeProjectRepository !== null
+        ? {
+            projectId: activeProject.id,
+            repository: activeProjectRepository,
+            number: detectedBranchPr.number,
+            url: detectedBranchPr.url,
+          }
+        : null),
+  });
+  const runLighthouseStable = useStableCallback(() => void runLighthouse?.());
+  const onLighthouse =
+    runLighthouse !== undefined && supportsPullRequests && canRunThreadCommand
+      ? runLighthouseStable
+      : undefined;
   const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
   const handleRestoreThreadBranch = () => {
     if (!canWriteSourceControl) return;
@@ -3715,6 +3742,7 @@ export default function ChatView(props: ChatViewProps) {
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
     onForkLatest,
+    onLighthouse,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -4624,6 +4652,7 @@ export default function ChatView(props: ChatViewProps) {
                                 sideChatAvailable={sideChat.available}
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onForkLatest={onForkLatest}
+                                onLighthouse={onLighthouse}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
                                 }

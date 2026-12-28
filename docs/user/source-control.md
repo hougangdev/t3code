@@ -77,13 +77,20 @@ A turn's diff shows only that turn's own edits, commits, and conflict fixes—ex
   - GitHub, GitLab, Azure DevOps, and Bitbucket Data Center support auto-merge; GitHub also supports approving fork workflows and opening revert PRs.
   - Azure DevOps comments must be edited on the host site; Bitbucket Cloud cannot reopen declined PRs.
 
-### Review guides (beta)
+### Lighthouse (beta)
 
-Turn on **Settings → Source control & issues → Review guides** to add a **Guide** tab to pull requests. Click **Write guide** to have Claude or Codex read the PR in a temporary read-only checkout and produce an ordered tour of the change (highlighting **Look closely** spots and grouping mechanical changes at the end).
+Open a pull request's **Lighthouse** tab and click **Run Lighthouse** to have Claude or Codex read the PR in a temporary read-only checkout. On web and desktop, type `/lighthouse` in a thread to run it on that thread's pull request. The review has:
 
-- Customize emphasis/ordering via **Review guide instructions** in **Settings → Source control & issues** (project-overridable).
+- **Overview**: what changed, what to look at closely, and the reading order.
+- **Blast radius**: what the changed code uses, and what uses it. A solid line cites the code where the two meet; a dashed line is the agent's inference.
+- **Architecture impact**: the parts the change touches, before and after.
+- **Numbered stops**: the change in reading order, with why each stop comes where it does and which stops it builds on. Mechanical changes come last.
+
+Nothing runs until you ask. Hide the tab in **Settings → Source control & issues → Lighthouse**. The mobile apps show the numbered stops in a tab called **Guide**.
+
+- Customize emphasis/ordering via **Lighthouse instructions** in **Settings → Source control & issues** (project-overridable).
 - On web, select lines in any stop to add review comments or ask an agent about that stop.
-- Agents can also generate guides for multiple PRs when asked. Choose **Rewrite guide** from the PR's **⋯** menu after new pushes.
+- Agents can also run it for multiple PRs when asked. Choose **Run Lighthouse again** from the PR's **⋯** menu after new pushes.
 
 ### Pull request sharing across environments
 

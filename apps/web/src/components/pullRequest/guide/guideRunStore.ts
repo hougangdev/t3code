@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { GuideView } from "@t3tools/client-runtime/review-guide-map";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { create } from "zustand";
 
@@ -21,11 +22,11 @@ export interface GuideRunWatch {
 }
 
 export interface GuideProgress {
-  readonly position: number;
+  readonly view: GuideView | null;
   readonly seen: ReadonlySet<number>;
 }
 
-const NO_PROGRESS: GuideProgress = { position: 0, seen: new Set() };
+const NO_PROGRESS: GuideProgress = { view: null, seen: new Set() };
 
 interface GuideRunStoreState {
   readonly watches: Readonly<Record<string, GuideRunWatch>>;
