@@ -6,6 +6,7 @@ import type {
   PullRequestReviewGuide,
   PullRequestReviewGuideBlastRadius,
   PullRequestReviewGuideCitation,
+  PullRequestReviewGuideFileReview,
 } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { BranchNamingOptions } from "@t3tools/contracts/settings";
 import type * as Duration from "effect/Duration";
@@ -112,8 +113,11 @@ export interface ReviewGuideGenerationInput {
 
 export interface ReviewGuideGenerationResult extends Omit<
   PullRequestReviewGuide,
-  "headSha" | "generatedAt" | "modelSelection" | "blastRadius"
+  "headSha" | "generatedAt" | "modelSelection" | "blastRadius" | "fileReviews"
 > {
+  readonly fileReviews?: ReadonlyArray<
+    PullRequestReviewGuideFileReview & { readonly callers: number }
+  >;
   readonly blastRadius?: {
     readonly nodes: PullRequestReviewGuideBlastRadius["nodes"];
     readonly links: ReadonlyArray<

@@ -12,12 +12,17 @@ export const PullRequestReviewGuideAttention = Schema.Struct({
 });
 export type PullRequestReviewGuideAttention = typeof PullRequestReviewGuideAttention.Type;
 
+export const PullRequestReviewGuideComplexity = Schema.Literals(["high", "medium", "low"]);
+export type PullRequestReviewGuideComplexity = typeof PullRequestReviewGuideComplexity.Type;
+
 export const PullRequestReviewGuideExcerpt = Schema.Struct({
   path: GuidePath,
   side: Schema.Literals(["new", "old"]),
   start: PositiveInt,
   end: PositiveInt,
   caption: Schema.String,
+  summary: Schema.optionalKey(Schema.String),
+  complexity: Schema.optionalKey(PullRequestReviewGuideComplexity),
 });
 export type PullRequestReviewGuideExcerpt = typeof PullRequestReviewGuideExcerpt.Type;
 
@@ -56,7 +61,9 @@ export const PullRequestReviewGuideChangeStatus = Schema.Literals([
 export type PullRequestReviewGuideChangeStatus = typeof PullRequestReviewGuideChangeStatus.Type;
 
 export const PullRequestReviewGuideArchitecture = Schema.Struct({
-  systems: Schema.Array(Schema.Struct({ id: GuideText, name: GuideText })),
+  systems: Schema.Array(
+    Schema.Struct({ id: GuideText, name: GuideText, kind: Schema.optionalKey(Schema.String) }),
+  ),
   components: Schema.Array(
     Schema.Struct({
       id: GuideText,
@@ -109,6 +116,32 @@ export const PullRequestReviewGuideBlastRadius = Schema.Struct({
 });
 export type PullRequestReviewGuideBlastRadius = typeof PullRequestReviewGuideBlastRadius.Type;
 
+export const PullRequestReviewGuideSignalKind = Schema.Literals([
+  "auth",
+  "schema",
+  "maintainer",
+  "destructive",
+  "deployment",
+  "public-api",
+  "shared",
+  "untested",
+  "dependency",
+  "large",
+]);
+export type PullRequestReviewGuideSignalKind = typeof PullRequestReviewGuideSignalKind.Type;
+
+export const PullRequestReviewGuideFileReview = Schema.Struct({
+  path: GuidePath,
+  purpose: Schema.String,
+  change: Schema.String,
+  signals: Schema.Array(
+    Schema.Struct({ kind: PullRequestReviewGuideSignalKind, note: Schema.String }),
+  ),
+  lines: Schema.Array(Schema.Struct({ line: PositiveInt, label: TrimmedNonEmptyString })),
+  question: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type PullRequestReviewGuideFileReview = typeof PullRequestReviewGuideFileReview.Type;
+
 export const PullRequestReviewGuide = Schema.Struct({
   headSha: TrimmedNonEmptyString,
   generatedAt: IsoDateTime,
@@ -117,6 +150,7 @@ export const PullRequestReviewGuide = Schema.Struct({
   overview: Schema.optionalKey(Schema.String),
   architecture: Schema.optionalKey(Schema.NullOr(PullRequestReviewGuideArchitecture)),
   blastRadius: Schema.optionalKey(Schema.NullOr(PullRequestReviewGuideBlastRadius)),
+  fileReviews: Schema.optionalKey(Schema.Array(PullRequestReviewGuideFileReview)),
 });
 export type PullRequestReviewGuide = typeof PullRequestReviewGuide.Type;
 

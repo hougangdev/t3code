@@ -148,7 +148,13 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
       yield* withFakeClaudeEnv(
         {
           output: JSON.stringify({
-            structured_output: { overview: "", stops: [], architecture: null, blastRadius: null },
+            structured_output: {
+              overview: "",
+              stops: [],
+              fileReviews: [],
+              architecture: null,
+              blastRadius: null,
+            },
           }),
           // The CLI loads no settings file of its own.
           argsMustContain: "--setting-sources  --disable-slash-commands",

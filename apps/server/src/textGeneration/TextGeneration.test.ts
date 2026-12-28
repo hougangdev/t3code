@@ -37,6 +37,7 @@ const emptyReviewGuide = JSON.stringify({
   overview: "",
   stops: [],
   architecture: null,
+  fileReviews: [],
   blastRadius: null,
 });
 

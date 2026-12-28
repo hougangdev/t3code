@@ -1,16 +1,22 @@
-import type {
-  PullRequestReviewGuide,
-  PullRequestReviewGuideArchitecture,
-  PullRequestReviewGuideBlastRadius,
-  PullRequestReviewGuideExcerpt,
-  PullRequestReviewGuideStop,
+import {
+  PullRequestReviewGuideComplexity,
+  type PullRequestReviewGuide,
+  type PullRequestReviewGuideArchitecture,
+  type PullRequestReviewGuideBlastRadius,
+  type PullRequestReviewGuideExcerpt,
+  type PullRequestReviewGuideFileReview,
+  type PullRequestReviewGuideStop,
 } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { ReviewGuideGenerationResult } from "@t3tools/provider-core/server/textGeneration";
+import { classifyChangedFile } from "@t3tools/shared/changedFileKind";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 
-const MAX_EXCERPT_LINES = 25;
+const MAX_EXCERPT_LINES = 60;
 const MAX_CITATION_LINES = 12;
 const MAX_CITATION_LINE_LENGTH = 400;
+const MAX_REVIEW_LINES = 3;
+const LARGE_FILE_CHANGED_LINES = 150;
+const MANY_CALLERS = 5;
 
 interface LineRange {
   readonly start: number;
@@ -89,12 +95,30 @@ function clampExcerpt(
   const end = Math.max(excerpt.start, excerpt.end);
   return (change.hunks.get(excerpt.path)?.[excerpt.side] ?? [])
     .filter((hunk) => hunk.start <= end && start <= hunk.end)
-    .map((hunk, index) => ({
-      ...excerpt,
-      caption: index === 0 ? excerpt.caption : "",
-      start: Math.max(start, hunk.start),
-      end: Math.min(end, hunk.end),
-    }));
+    .map((hunk, index) => {
+      const { summary, complexity, ...lines } = excerpt;
+      return {
+        ...lines,
+        caption: index === 0 ? excerpt.caption : "",
+        start: Math.max(start, hunk.start),
+        end: Math.min(end, hunk.end),
+        ...(index === 0 && summary?.trim() ? { summary } : {}),
+        ...(index === 0 && complexity !== undefined ? { complexity } : {}),
+      };
+    });
+}
+
+function combinedSummary(
+  group: ReadonlyArray<PullRequestReviewGuideExcerpt>,
+): Pick<PullRequestReviewGuideExcerpt, "summary" | "complexity"> {
+  const summary = group.flatMap((excerpt) => excerpt.summary ?? []).join(" ");
+  const complexity = PullRequestReviewGuideComplexity.literals.find((level) =>
+    group.some((excerpt) => excerpt.complexity === level),
+  );
+  return {
+    ...(summary === "" ? {} : { summary }),
+    ...(complexity === undefined ? {} : { complexity }),
+  };
 }
 
 function mergeExcerpts(
@@ -102,11 +126,15 @@ function mergeExcerpts(
 ): Array<PullRequestReviewGuideExcerpt> {
   let merged: Array<PullRequestReviewGuideExcerpt> = [];
   for (const excerpt of excerpts) {
-    const touches = (other: PullRequestReviewGuideExcerpt) =>
-      other.path === excerpt.path &&
-      other.side === excerpt.side &&
-      other.start <= excerpt.end + 1 &&
-      excerpt.start <= other.end + 1;
+    const touches = (other: PullRequestReviewGuideExcerpt) => {
+      const reach = excerpt.summary !== undefined && other.summary !== undefined ? 0 : 1;
+      return (
+        other.path === excerpt.path &&
+        other.side === excerpt.side &&
+        other.start <= excerpt.end + reach &&
+        excerpt.start <= other.end + reach
+      );
+    };
     // An excerpt can bridge several earlier ones; fold them all into the first.
     const group = merged.filter(touches);
     const first = group[0];
@@ -119,6 +147,7 @@ function mergeExcerpts(
       start: Math.min(excerpt.start, ...group.map((other) => other.start)),
       end: Math.max(excerpt.end, ...group.map((other) => other.end)),
       caption: group.find((other) => other.caption)?.caption ?? excerpt.caption,
+      ...combinedSummary([...group, excerpt]),
     };
     merged = merged.flatMap((other) =>
       other === first ? [combined] : touches(other) ? [] : [other],
@@ -221,6 +250,75 @@ function normalizeBlastRadius(
   };
 }
 
+type GeneratedFileReview = NonNullable<ReviewGuideGenerationResult["fileReviews"]>[number];
+
+const TEST_AFFIX = /^test_|[._-](?:test|spec|e2e)$|(?:Tests?|Spec)$/u;
+
+function nameWithoutExtension(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/u, "");
+}
+
+function namesWithChangedTests(change: ReviewGuideChange): ReadonlySet<string> {
+  const names = change.files.flatMap((path) => {
+    const name = nameWithoutExtension(path);
+    const isWrittenTest =
+      classifyChangedFile(path) === "tests" &&
+      (change.hunks.get(path)?.new.length ?? 0) > 0 &&
+      TEST_AFFIX.test(name);
+    return isWrittenTest ? [name.replace(TEST_AFFIX, "")] : [];
+  });
+  return new Set(names.filter((name) => name !== "index"));
+}
+
+function normalizeFileReviews(
+  reviews: ReadonlyArray<GeneratedFileReview>,
+  change: ReviewGuideChange,
+): Array<PullRequestReviewGuideFileReview> {
+  const reviewOf = new Map(reviews.map((review) => [review.path, review]));
+  const testedNames = namesWithChangedTests(change);
+  return change.files.flatMap((path) => {
+    const fileKind = classifyChangedFile(path);
+    if (fileKind !== "code" && fileKind !== "docs") return [];
+    const review = reviewOf.get(path);
+    const hunks = change.hunks.get(path);
+    const changedLines = [...(hunks?.new ?? []), ...(hunks?.old ?? [])].reduce(
+      (total, { start, end }) => total + end - start + 1,
+      0,
+    );
+    const hasNoTest = fileKind === "code" && !testedNames.has(nameWithoutExtension(path));
+    const signals = new Map(
+      review?.signals
+        .filter(({ kind }) => kind !== "large" && (kind !== "untested" || hasNoTest))
+        .map((signal) => [signal.kind, signal]),
+    );
+    if (review !== undefined && review.callers >= MANY_CALLERS) {
+      signals.set("shared", { kind: "shared", note: String(review.callers) });
+    }
+    if (fileKind === "code" && changedLines > LARGE_FILE_CHANGED_LINES) {
+      signals.set("large", { kind: "large", note: "" });
+    }
+    if (signals.size === 0) return [];
+    const question = review?.question?.trim();
+    return [
+      {
+        path,
+        purpose: review?.purpose ?? "",
+        change: review?.change ?? "",
+        signals: [...signals.values()],
+        lines: (review?.lines ?? [])
+          .filter(
+            ({ line, label }, index, lines) =>
+              nonEmpty(label) &&
+              lines.findIndex((other) => other.line === line) === index &&
+              hunks?.new.some((hunk) => hunk.start <= line && line <= hunk.end) === true,
+          )
+          .slice(0, MAX_REVIEW_LINES),
+        ...(question ? { question } : {}),
+      },
+    ];
+  });
+}
+
 function earlierStopNumbers(
   buildsOn: ReadonlyArray<number>,
   stopNumber: number,
@@ -303,7 +401,7 @@ export function normalizeReviewGuide(
     });
   }
 
-  const { overview, architecture, blastRadius } = guide;
+  const { overview, architecture, blastRadius, fileReviews } = guide;
   return {
     stops,
     ...(overview?.trim() ? { overview } : {}),
@@ -313,5 +411,8 @@ export function normalizeReviewGuide(
     ...(blastRadius === undefined
       ? {}
       : { blastRadius: blastRadius && normalizeBlastRadius(blastRadius, citedFiles) }),
+    ...(fileReviews === undefined
+      ? {}
+      : { fileReviews: normalizeFileReviews(fileReviews, change) }),
   };
 }
