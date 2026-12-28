@@ -2,60 +2,75 @@ import type {
   PullRequestReviewGuideChangeStatus,
   PullRequestReviewGuideCitation,
 } from "@t3tools/contracts/pullRequestReviewGuide";
-import {
-  layoutGuideMap,
-  type GuideMap as GuideMapData,
-  type GuideMapCard,
-  type GuideMapLink,
+import type {
+  GuideMap as GuideMapData,
+  GuideMapBox,
+  GuideMapCard,
+  GuideMapGroup,
+  GuideMapLayout,
+  GuideMapLink,
 } from "@t3tools/client-runtime/review-guide-map";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { ArrowRightIcon, MessageCircleQuestionIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { ArrowRightIcon, MessageCircleQuestionIcon, XIcon } from "lucide-react";
+import { Fragment, useId, useState, type ReactNode } from "react";
 
-import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 
 import { FileReadResult } from "../../chat/FileReadResult";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
+import { GuideCanvas } from "./GuideCanvas";
+import type { CanvasInsets } from "./GuideCanvas.logic";
+import { GuideFileScore } from "./GuideFileScore";
 import { GuideProse } from "./GuideProse";
 
-const STATUS_BADGES = {
-  added: { label: msg("New"), variant: "success" },
-  changed: { label: msg({ context: "part of a pull request" })`Changed`, variant: "info" },
-  removed: { label: msg({ context: "part of a pull request" })`Removed`, variant: "error" },
-} as const;
+export const STATUS_STYLES = {
+  added: { label: msg("New"), variant: "success", dot: "bg-success", line: "stroke-success" },
+  changed: {
+    label: msg({ context: "part of a pull request" })`Changed`,
+    variant: "info",
+    dot: "bg-info",
+    line: "stroke-info",
+  },
+  removed: {
+    label: msg({ context: "part of a pull request" })`Removed`,
+    variant: "error",
+    dot: "bg-destructive",
+    line: "stroke-destructive",
+  },
+  unchanged: {
+    label: msg({ context: "part of a pull request" })`Unchanged`,
+    variant: "secondary",
+    dot: "bg-muted-foreground",
+    line: "stroke-muted-foreground",
+  },
+} as const satisfies Record<PullRequestReviewGuideChangeStatus, unknown>;
 
-const CARD_BORDERS: Record<PullRequestReviewGuideChangeStatus, string> = {
-  added: "border-success/50",
-  changed: "border-info/50",
-  removed: "border-destructive/50 border-dashed",
-  unchanged: "border-border",
-};
-
-const LINK_COLORS: Record<PullRequestReviewGuideChangeStatus, string> = {
-  added: "stroke-success",
-  changed: "stroke-info",
-  removed: "stroke-destructive",
-  unchanged: "stroke-muted-foreground",
-};
-
-function GuideStatusBadge({ status }: { status: PullRequestReviewGuideChangeStatus }) {
+export function GuideStatusBadge({ status }: { status: PullRequestReviewGuideChangeStatus }) {
   const resolve = useMessages();
-  if (status === "unchanged") return null;
-  const { label, variant } = STATUS_BADGES[status];
+  const { label, variant, dot } = STATUS_STYLES[status];
   return (
-    <Badge size="sm" variant={variant}>
+    <Badge variant={variant}>
+      <span aria-hidden className={cn("size-1.5 rounded-full", dot)} />
       {resolve(label)}
     </Badge>
   );
 }
 
-function touchesCard(link: GuideMapLink, cardId: string | undefined): boolean {
-  return link.from === cardId || link.to === cardId;
-}
+const placed = (box: GuideMapBox) => ({
+  left: box.x,
+  top: box.y,
+  width: box.width,
+  height: box.height,
+});
+
+const STACK_OFFSETS = [12, 6];
+
+const touchesCard = (link: GuideMapLink, cardId: string | null) =>
+  link.from === cardId || link.to === cardId;
 
 export interface GuideMapActions {
+  scoreFor: (card: GuideMapCard) => number;
   stopIndexFor: (card: GuideMapCard) => number | null;
   onOpenStop: (stopIndex: number) => void;
   onAsk: ((card: GuideMapCard, links: ReadonlyArray<GuideMapLink>) => void) | null;
@@ -63,178 +78,211 @@ export interface GuideMapActions {
 
 export function GuideMap({
   map,
+  layout,
   label,
-  showAll = false,
+  insets,
+  panel,
+  corner = null,
+  renderGroup,
+  renderCard,
+  renderLinkLabel,
+  cardClassName,
+  onPickStacked,
+  scoreFor,
   stopIndexFor,
   onOpenStop,
   onAsk,
 }: {
   map: GuideMapData;
+  layout: GuideMapLayout;
   label: string;
-  showAll?: boolean;
+  insets: CanvasInsets;
+  panel: ReactNode;
+  corner?: ReactNode;
+  renderGroup: (group: GuideMapGroup) => ReactNode;
+  renderCard: (card: GuideMapCard, links: ReadonlyArray<GuideMapLink>) => ReactNode;
+  renderLinkLabel: (link: GuideMapLink) => ReactNode;
+  cardClassName: (card: GuideMapCard) => string;
+  onPickStacked?: () => void;
 } & GuideMapActions) {
   const arrowId = useId();
-  const [width, setWidth] = useState(0);
   const [pickedId, setPickedId] = useState<string | null>(null);
   const cards = map.groups.flatMap((group) => group.cards);
-  const selected =
-    cards.find((card) => card.id === pickedId) ??
-    cards.find((card) => card.status !== "unchanged") ??
-    cards[0];
-  const layout = layoutGuideMap(map, width);
-  const isSelectedLink = (link: GuideMapLink) => touchesCard(link, selected?.id);
-  const related = new Set(map.links.filter(isSelectedLink).flatMap((link) => [link.from, link.to]));
-  const detailed = showAll ? cards : selected === undefined ? [] : [selected];
+  const picked = cards.find((card) => card.id === pickedId) ?? null;
+  const linksOf = (card: GuideMapCard) => map.links.filter((link) => touchesCard(link, card.id));
+  const pickedLinks = picked === null ? [] : linksOf(picked);
+  const connected = new Set([picked?.id, ...pickedLinks.flatMap((link) => [link.from, link.to])]);
+  const dimmed = (shown: boolean) => picked !== null && !shown && "opacity-30";
+  const firstChanged = cards.find((card) => card.status !== "unchanged");
+  const focus = firstChanged === undefined ? undefined : layout.cards.get(firstChanged.id);
   const names = new Map(cards.map((card) => [card.id, card.name]));
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <div
-        ref={(element) => {
-          if (element === null) return;
-          return observeResize(element, ([entry]) => {
-            if (entry !== undefined) setWidth(Math.floor(entry.contentRect.width));
-          });
-        }}
-        role="group"
-        aria-label={label}
-        className="min-w-0 overflow-x-auto"
-      >
-        {width === 0 ? null : (
-          <div className="relative mx-auto" style={{ width: layout.width, height: layout.height }}>
-            {map.groups.map((group) => {
-              const box = layout.groups.get(group.id)!;
-              return (
-                <section
-                  key={group.id}
-                  aria-label={group.title}
-                  className="absolute rounded-lg border border-border/60 bg-muted/30"
-                  style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
-                >
-                  <h3
-                    dir="auto"
-                    className="truncate px-3 pt-1.5 text-2xs font-medium text-muted-foreground"
-                  >
-                    {group.title}
-                  </h3>
-                </section>
-              );
-            })}
-            <svg
-              aria-hidden
-              width={layout.width}
-              height={layout.height}
-              className="pointer-events-none absolute inset-0 overflow-visible"
-            >
-              <defs>
-                <marker
-                  id={arrowId}
-                  viewBox="0 0 8 8"
-                  refX="7"
-                  refY="4"
-                  markerWidth="7"
-                  markerHeight="7"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 1 L 7 4 L 0 7 z" fill="context-stroke" />
-                </marker>
-              </defs>
-              {map.links.map((link) => (
-                <path
-                  key={link.id}
-                  d={layout.links.get(link.id)!.path}
-                  fill="none"
-                  strokeWidth={isSelectedLink(link) ? 1.75 : 1.25}
-                  strokeDasharray={
-                    link.citation === null || link.status === "removed" ? "4 4" : undefined
-                  }
-                  markerEnd={`url(#${arrowId})`}
-                  className={cn(
-                    LINK_COLORS[link.status],
-                    isSelectedLink(link) ? "opacity-100" : "opacity-35",
-                  )}
-                />
-              ))}
-            </svg>
-            {cards.map((card) => {
-              const box = layout.cards.get(card.id)!;
-              const active = card.id === selected?.id;
-              return (
-                <button
-                  key={card.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setPickedId(card.id)}
-                  className={cn(
-                    "absolute flex rounded-md border bg-background px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                    layout.stacked ? "items-center gap-2" : "flex-col justify-center gap-0.5",
-                    CARD_BORDERS[card.status],
-                    active ? "ring-2 ring-ring/60 ring-inset" : "hover:bg-accent",
-                    !active && !related.has(card.id) && "text-muted-foreground",
-                  )}
-                  style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
-                >
-                  <span
-                    dir="auto"
-                    className={cn(
-                      "min-w-0 truncate text-xs font-medium",
-                      !layout.stacked && "w-full",
-                    )}
-                  >
-                    {card.name}
-                  </span>
-                  <span
-                    className={cn(
-                      "flex items-center gap-1.5 text-2xs text-muted-foreground",
-                      layout.stacked ? "min-w-0 flex-1" : "w-full",
-                    )}
-                  >
-                    <GuideStatusBadge status={card.status} />
-                    <span dir="auto" className="min-w-0 truncate">
-                      {card.kind}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-            {map.links.map((link) => {
-              const { labelAt } = layout.links.get(link.id)!;
-              if (labelAt === null || !isSelectedLink(link) || link.label.trim() === "")
-                return null;
-              const at = link.from === selected?.id ? labelAt.nearTo : labelAt.nearFrom;
-              return (
-                <span
-                  key={link.id}
-                  aria-hidden
-                  dir="auto"
-                  className="pointer-events-none absolute max-w-28 -translate-x-1/2 -translate-y-1/2 truncate rounded-sm bg-background px-1 text-2xs text-muted-foreground"
-                  style={{ left: at.x, top: at.y }}
-                >
-                  {link.label}
-                </span>
-              );
-            })}
+    <GuideCanvas
+      label={label}
+      bounds={layout.bounds}
+      focus={focus}
+      insets={insets}
+      onBackgroundClick={() => setPickedId(null)}
+      renderOverlay={(reveal) => (
+        <>
+          <div className="pointer-events-none absolute top-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-col items-start gap-2 *:pointer-events-auto">
+            {panel}
           </div>
-        )}
-      </div>
-      <div className="flex flex-col gap-3" aria-live={showAll ? undefined : "polite"}>
-        {detailed.map((card) => {
-          const links = map.links.filter((link) => touchesCard(link, card.id));
-          return (
+          {corner === null || picked !== null ? null : (
+            <div className="pointer-events-none absolute top-4 right-4 text-xs text-muted-foreground tabular-nums @max-[40rem]/canvas:hidden">
+              {corner}
+            </div>
+          )}
+          {picked === null ? null : (
             <GuideMapDetails
-              key={card.id}
-              card={card}
-              links={links}
+              card={picked}
+              links={pickedLinks}
+              score={scoreFor(picked)}
               names={names}
-              stopIndex={stopIndexFor(card)}
+              stopIndex={stopIndexFor(picked)}
               onOpenStop={onOpenStop}
-              onPick={setPickedId}
-              onAsk={onAsk === null ? null : () => onAsk(card, links)}
+              onPick={(cardId) => {
+                setPickedId(cardId);
+                reveal(layout.cards.get(cardId)!);
+              }}
+              onClose={() => setPickedId(null)}
+              onAsk={onAsk === null ? null : () => onAsk(picked, pickedLinks)}
             />
-          );
-        })}
-      </div>
+          )}
+        </>
+      )}
+    >
+      {(reveal) => (
+        <>
+          {map.groups.map((group) => (
+            <section
+              key={group.id}
+              aria-label={group.title}
+              className="absolute"
+              style={placed(layout.groups.get(group.id)!)}
+            >
+              {renderGroup(group)}
+            </section>
+          ))}
+          <svg aria-hidden width={1} height={1} className="absolute top-0 left-0 overflow-visible">
+            <defs>
+              <marker
+                id={arrowId}
+                viewBox="0 0 8 8"
+                refX="7"
+                refY="4"
+                markerWidth="7"
+                markerHeight="7"
+                orient="auto-start-reverse"
+              >
+                <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="context-stroke" strokeWidth="1.5" />
+              </marker>
+            </defs>
+            {map.links.map((link) => (
+              <path
+                key={link.id}
+                d={layout.links.get(link.id)!.path}
+                fill="none"
+                strokeWidth={1.5}
+                strokeDasharray={
+                  link.citation === null || link.status === "removed" ? "5 5" : undefined
+                }
+                markerEnd={`url(#${arrowId})`}
+                className={cn(
+                  "transition-opacity",
+                  STATUS_STYLES[link.status].line,
+                  dimmed(pickedLinks.includes(link)),
+                )}
+              />
+            ))}
+          </svg>
+          {cards.map((card) => {
+            const box = layout.cards.get(card.id)!;
+            const active = card === picked;
+            const stacked = card.stacked === true;
+            return (
+              <Fragment key={card.id}>
+                {stacked
+                  ? STACK_OFFSETS.map((offset) => (
+                      <div
+                        key={offset}
+                        aria-hidden
+                        className={cn(
+                          "absolute rounded-lg border border-border bg-card transition-opacity",
+                          dimmed(connected.has(card.id)),
+                        )}
+                        style={placed({ ...box, x: box.x + offset, y: box.y + offset })}
+                      />
+                    ))
+                  : null}
+                <button
+                  type="button"
+                  aria-pressed={stacked ? undefined : active}
+                  onClick={() => {
+                    if (stacked) {
+                      onPickStacked?.();
+                      return;
+                    }
+                    setPickedId(active ? null : card.id);
+                    if (!active) reveal(box);
+                  }}
+                  onFocus={(event) => {
+                    if (event.currentTarget.matches(":focus-visible")) reveal(box);
+                  }}
+                  className={cn(
+                    "pointer-events-auto absolute flex cursor-pointer rounded-lg border bg-card text-left text-card-foreground outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                    cardClassName(card),
+                    active && "ring-2 ring-ring/60",
+                    dimmed(connected.has(card.id)),
+                  )}
+                  style={placed(box)}
+                >
+                  {renderCard(card, linksOf(card))}
+                </button>
+              </Fragment>
+            );
+          })}
+          {map.links.map((link) =>
+            link.label.trim() === "" ? null : (
+              <div
+                key={link.id}
+                className={cn(
+                  "absolute flex transition-opacity",
+                  dimmed(pickedLinks.includes(link)),
+                )}
+                style={placed(layout.links.get(link.id)!.label)}
+              >
+                {renderLinkLabel(link)}
+              </div>
+            ),
+          )}
+        </>
+      )}
+    </GuideCanvas>
+  );
+}
+
+export function GuideMapPanel({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-border bg-popover p-2.5 text-xs text-muted-foreground shadow-xs">
+      {children}
     </div>
+  );
+}
+
+export function GuideMapCounts({ counts }: { counts: ReadonlyArray<string> }) {
+  return (
+    <ul className="flex flex-wrap gap-y-1 tabular-nums">
+      {counts.map((count) => (
+        <li
+          key={count}
+          className="border-border not-first:border-s not-first:ps-2 not-last:pe-2 leading-none"
+        >
+          {count}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -250,18 +298,22 @@ function GuideCitation({ citation }: { citation: PullRequestReviewGuideCitation 
 function GuideMapDetails({
   card,
   links,
+  score,
   names,
   stopIndex,
   onOpenStop,
   onPick,
+  onClose,
   onAsk,
 }: {
   card: GuideMapCard;
   links: ReadonlyArray<GuideMapLink>;
+  score: number;
   names: ReadonlyMap<string, string>;
   stopIndex: number | null;
   onOpenStop: (stopIndex: number) => void;
   onPick: (cardId: string) => void;
+  onClose: () => void;
   onAsk: (() => void) | null;
 }) {
   const gt = useGT();
@@ -283,68 +335,86 @@ function GuideMapDetails({
   return (
     <section
       aria-label={card.name}
-      className="flex min-w-0 flex-col gap-2 rounded-lg border border-border/60 p-3"
+      aria-live="polite"
+      className="absolute flex min-w-0 flex-col rounded-lg border border-border bg-popover text-popover-foreground shadow-lg @min-[48rem]/canvas:top-3 @min-[48rem]/canvas:right-3 @min-[48rem]/canvas:max-h-[calc(100%-1.5rem)] @min-[48rem]/canvas:w-80 @max-[48rem]/canvas:inset-x-3 @max-[48rem]/canvas:bottom-14 @max-[48rem]/canvas:max-h-1/2"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <h4 dir="auto" className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
-          {card.name}
-        </h4>
-        <GuideStatusBadge status={card.status} />
-        <span className="text-xs text-muted-foreground">{card.kind}</span>
-      </div>
-      {card.summary.trim() !== "" ? (
-        <div className="text-sm text-muted-foreground">
-          <GuideProse text={card.summary} />
+      <header className="flex items-start gap-2 p-3 pb-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <h3 dir="auto" className="text-sm font-medium wrap-anywhere">
+            {card.name}
+          </h3>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <GuideStatusBadge status={card.status} />
+            {score > 0 ? <GuideFileScore score={score} /> : null}
+            {card.kind}
+          </div>
         </div>
-      ) : null}
-      {card.paths.map((path) => (
-        <p key={path} dir="ltr" className="font-mono text-xs wrap-anywhere text-muted-foreground">
-          {path}
-        </p>
-      ))}
-      {links.length > 0 ? (
-        <ul className="flex flex-col gap-2" aria-label={gt`Connections`}>
-          {links.map((link) => (
-            <li
-              key={link.id}
-              className="flex min-w-0 flex-col gap-1 border-t border-border/60 pt-2 text-xs text-muted-foreground"
-            >
-              <p className="flex flex-wrap items-center gap-1.5">
-                {linkEnd(link.from)}
-                <span dir="auto">{link.label}</span>
-                <ArrowRightIcon aria-hidden className="size-3" />
-                {linkEnd(link.to)}
-                <GuideStatusBadge status={link.status} />
-              </p>
-              {link.citation === null ? (
-                <p>
-                  <T>Inferred by the agent. It cited no line for this.</T>
+        <Button size="icon-xs" variant="ghost-muted" aria-label={gt`Close`} onClick={onClose}>
+          <XIcon aria-hidden />
+        </Button>
+      </header>
+      <div className="flex min-h-0 flex-col gap-2 overflow-y-auto px-3 pb-3">
+        {card.summary.trim() !== "" ? (
+          <div className="text-sm text-muted-foreground">
+            <GuideProse text={card.summary} />
+          </div>
+        ) : null}
+        {card.paths.map((path) => (
+          <p key={path} dir="ltr" className="font-mono text-xs wrap-anywhere text-muted-foreground">
+            {path}
+          </p>
+        ))}
+        {links.length > 0 ? (
+          <ul className="flex flex-col gap-2" aria-label={gt`Connections`}>
+            {links.map((link) => (
+              <li
+                key={link.id}
+                className="flex min-w-0 flex-col gap-1.5 border-t border-border/60 pt-2 text-xs text-muted-foreground"
+              >
+                <p className="flex flex-wrap items-center gap-1.5">
+                  {linkEnd(link.from)}
+                  <ArrowRightIcon aria-hidden className="size-3" />
+                  {linkEnd(link.to)}
                 </p>
-              ) : link.citation === undefined ? null : (
-                <GuideCitation citation={link.citation} />
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {stopIndex !== null || onAsk !== null ? (
-        <div className="flex flex-wrap items-center gap-2">
-          {stopIndex === null ? null : (
-            <Button size="xs" variant="outline" onClick={() => onOpenStop(stopIndex)}>
-              <ArrowRightIcon aria-hidden />
-              <T>
-                Open in stop <Var>{stopIndex + 1}</Var>
-              </T>
-            </Button>
-          )}
-          {onAsk === null ? null : (
-            <Button size="xs" variant="ghost-muted" onClick={onAsk}>
-              <MessageCircleQuestionIcon aria-hidden />
-              <T>Ask an agent</T>
-            </Button>
-          )}
-        </div>
-      ) : null}
+                <p dir="auto">{link.label}</p>
+                {link.citation === null ? (
+                  <p>
+                    <T>Inferred by the agent. It cited no line for this.</T>
+                  </p>
+                ) : link.citation === undefined ? null : (
+                  <GuideCitation citation={link.citation} />
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {stopIndex !== null || onAsk !== null ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {stopIndex === null ? null : (
+              <Button size="xs" variant="outline" onClick={() => onOpenStop(stopIndex)}>
+                <ArrowRightIcon aria-hidden />
+                <T>
+                  Open in layer <Var>{stopIndex + 1}</Var>
+                </T>
+              </Button>
+            )}
+            {onAsk === null ? null : (
+              <Button size="xs" variant="ghost-muted" onClick={onAsk}>
+                <MessageCircleQuestionIcon aria-hidden />
+                <T>Ask an agent</T>
+              </Button>
+            )}
+          </div>
+        ) : null}
+      </div>
     </section>
+  );
+}
+
+export function GuideMapEmpty({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">
+      {children}
+    </p>
   );
 }

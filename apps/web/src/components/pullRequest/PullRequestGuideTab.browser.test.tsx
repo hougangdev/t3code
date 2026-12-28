@@ -1,11 +1,24 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
-import type { FileDiffMetadata } from "@pierre/diffs";
+import { parsePatchFiles, type FileDiffMetadata } from "@pierre/diffs";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const guideDiffFiles = vi.hoisted(() => new Map<string, FileDiffMetadata>());
+const filesViewed = vi.hoisted(() => ({ setViewed: vi.fn() }));
+vi.mock(import("./usePullRequestFilesViewed"), () => ({
+  usePullRequestFilesViewed: () => ({
+    enabled: true,
+    viewedCount: 0,
+    truncated: false,
+    error: null,
+    refresh: () => {},
+    isViewed: () => false,
+    isStale: () => false,
+    setViewed: filesViewed.setViewed,
+  }),
+}));
 vi.mock(import("./guide/useReviewGuideWriter"), () => ({ useReviewGuideWriter: vi.fn() }));
 vi.mock(import("./guide/useGuideDiffFiles"), () => ({
   useGuideDiffFiles: () => ({
@@ -38,7 +51,7 @@ const threeStopGuide: PullRequestReviewGuide = {
   modelSelection: { instanceId: "codex", model: "gpt-6.1-sol" } as never,
   stops: ["First", "Second", "Third"].map((title) => ({
     title,
-    summary: `Prose for the ${title.toLowerCase()} stop.`,
+    summary: `Prose for the ${title.toLowerCase()} layer.`,
     attention: null,
     excerpts: [],
     files: [],
@@ -86,7 +99,7 @@ function ChatBeside({
   return <div data-chat-column-maximized-away={maximizedAway ? "true" : "false"} />;
 }
 
-it("steps with J and K beside a chat, also after a stop button or while the chat is maximized away", async () => {
+it("steps with J and K beside a chat, also after a layer button or while the chat is maximized away", async () => {
   vi.mocked(useReviewGuideWriter).mockReturnValue({
     query: { isPending: false, error: null } as never,
     data: { guide: threeStopGuide, run: null, currentHeadSha: "head" },
@@ -106,6 +119,8 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
         workspaceRoot="/workspace"
         active
         getShortcutContext={getShortcutContext}
+        changes={{ additions: 12, deletions: 3, changedFiles: 2 }}
+        viewedFiles={false}
         canComment={false}
         rangeComments={false}
         completionScope={null}
@@ -119,20 +134,20 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
   await using screen = await render(tree(true));
 
   await userEvent.keyboard("j");
-  await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
+  await expect.element(screen.getByText("Prose for the second layer.")).toBeVisible();
   await screen.rerender(tree(false));
-  await userEvent.click(screen.getByText("Prose for the second stop."));
+  await userEvent.click(screen.getByText("Prose for the second layer."));
   await userEvent.keyboard("k");
-  await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Next stop" }));
+  await expect.element(screen.getByText("Prose for the first layer.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Next layer" }));
   await userEvent.keyboard("j");
-  await expect.element(screen.getByText("Prose for the third stop.")).toBeVisible();
+  await expect.element(screen.getByText("Prose for the third layer.")).toBeVisible();
   await userEvent.keyboard("k");
-  await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
+  await expect.element(screen.getByText("Prose for the second layer.")).toBeVisible();
   (document.activeElement ?? document.body).dispatchEvent(
     new KeyboardEvent("keydown", { key: "J", bubbles: true, cancelable: true, composed: true }),
   );
-  await expect.element(screen.getByText("Prose for the third stop.")).toBeVisible();
+  await expect.element(screen.getByText("Prose for the third layer.")).toBeVisible();
   // The K key on a Russian layout.
   (document.activeElement ?? document.body).dispatchEvent(
     new KeyboardEvent("keydown", {
@@ -143,7 +158,7 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
       composed: true,
     }),
   );
-  await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
+  await expect.element(screen.getByText("Prose for the second layer.")).toBeVisible();
   await userEvent.keyboard("a");
   expect(composerKeys).toEqual(["a"]);
 });
@@ -172,6 +187,8 @@ it("leaves a non-Latin key to a shortcut configured on it", async () => {
       workspaceRoot="/workspace"
       active
       getShortcutContext={() => ({ ...getShortcutContext(), rightPanelOpen: true })}
+      changes={{ additions: 12, deletions: 3, changedFiles: 2 }}
+      viewedFiles={false}
       canComment={false}
       rangeComments={false}
       completionScope={null}
@@ -181,7 +198,7 @@ it("leaves a non-Latin key to a shortcut configured on it", async () => {
       onOpenFile={() => {}}
     />,
   );
-  await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
+  await expect.element(screen.getByText("Prose for the first layer.")).toBeVisible();
 
   // The thread's own panel state decides the binding, and a focused button skips the composer.
   const russianJ = new KeyboardEvent("keydown", {
@@ -190,14 +207,14 @@ it("leaves a non-Latin key to a shortcut configured on it", async () => {
     bubbles: true,
     cancelable: true,
   });
-  const nextStop = screen.getByRole("button", { name: "Next stop" }).element();
+  const nextStop = screen.getByRole("button", { name: "Next layer" }).element();
   (nextStop as HTMLElement).focus();
   nextStop.dispatchEvent(russianJ);
   expect(russianJ.defaultPrevented).toBe(false);
-  await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
+  await expect.element(screen.getByText("Prose for the first layer.")).toBeVisible();
 });
 
-it("goes from the overview to a part on the blast radius map, asks about it and opens its stop", async () => {
+it("goes from the overview to a part on the blast radius map, asks about it and opens its layer", async () => {
   const [first, second, third] = threeStopGuide.stops;
   const guide: PullRequestReviewGuide = {
     ...threeStopGuide,
@@ -241,22 +258,27 @@ it("goes from the overview to a part on the blast radius map, asks about it and 
     write: async () => {},
   });
   const onAskAboutGuide = vi.fn();
+  await page.viewport(1200, 800);
   await using screen = await render(
-    <PullRequestGuideTab
-      environmentId={EnvironmentId.make("environment")}
-      reference={{ ...reference, number: 3 }}
-      title="Test pull request"
-      workspaceRoot="/workspace"
-      active
-      getShortcutContext={getShortcutContext}
-      canComment={false}
-      rangeComments={false}
-      completionScope={null}
-      onAskAboutLines={null}
-      onAskAboutGuide={onAskAboutGuide}
-      onFinishReview={null}
-      onOpenFile={() => {}}
-    />,
+    <div className="h-[800px] w-[1200px]">
+      <PullRequestGuideTab
+        environmentId={EnvironmentId.make("environment")}
+        reference={{ ...reference, number: 3 }}
+        title="Test pull request"
+        workspaceRoot="/workspace"
+        active
+        getShortcutContext={getShortcutContext}
+        changes={{ additions: 12, deletions: 3, changedFiles: 2 }}
+        viewedFiles={false}
+        canComment={false}
+        rangeComments={false}
+        completionScope={null}
+        onAskAboutLines={null}
+        onAskAboutGuide={onAskAboutGuide}
+        onFinishReview={null}
+        onOpenFile={() => {}}
+      />
+    </div>,
   );
   await expect.element(screen.getByText("Retries now wait between attempts.")).toBeVisible();
 
@@ -279,10 +301,201 @@ it("goes from the overview to a part on the blast radius map, asks about it and 
     "",
   );
 
-  await userEvent.click(map.getByRole("button", { name: /retryRequest/u }));
-  await userEvent.click(screen.getByRole("button", { name: "Open in stop 2" }));
-  await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
-  const buildsOn = screen.getByRole("group", { name: "Builds on" });
-  await userEvent.click(buildsOn.getByRole("button", { name: "Stop 1" }));
-  await expect.element(screen.getByText("Prose for the first stop.")).toBeVisible();
+  await userEvent.click(map.getByRole("button", { name: /retryRequest.*function/u }));
+  await userEvent.click(screen.getByRole("button", { name: "Open in layer 2" }));
+  await expect.element(screen.getByText("Prose for the second layer.")).toBeVisible();
+  const dependsOn = screen.getByRole("group", { name: "Depends on" });
+  await userEvent.click(dependsOn.getByRole("button", { name: "Layer 1" }));
+  await expect.element(screen.getByText("Prose for the first layer.")).toBeVisible();
+});
+
+const retryPatch = `diff --git a/src/retry.ts b/src/retry.ts
+index 1111111..2222222 100644
+--- a/src/retry.ts
++++ b/src/retry.ts
+@@ -1,4 +1,7 @@
+ export async function retryRequest(send) {
+-  return send();
++  for (const delay of [100, 200]) {
++    await wait(delay);
++  }
++  return await send();
+ }
+ export const attempts = 2;
+`;
+
+it("shows a layer's diff beside summaries that can be filtered, commented on and marked viewed", async () => {
+  const [file] = parsePatchFiles(retryPatch).flatMap((patch) => patch.files);
+  guideDiffFiles.set("src/retry.ts", file!);
+  const [first] = threeStopGuide.stops;
+  const guide: PullRequestReviewGuide = {
+    ...threeStopGuide,
+    stops: [
+      {
+        ...first!,
+        excerpts: [
+          {
+            path: "src/retry.ts",
+            side: "new",
+            start: 2,
+            end: 4,
+            caption: "Wait between attempts",
+            summary: "Each attempt waits longer than the last.",
+            complexity: "high",
+          },
+          {
+            path: "src/retry.ts",
+            side: "new",
+            start: 5,
+            end: 5,
+            caption: "Return the last attempt",
+            summary: "The caller still gets the final result.",
+            complexity: "low",
+          },
+        ],
+      },
+    ],
+  };
+  vi.mocked(useReviewGuideWriter).mockReturnValue({
+    query: { isPending: false, error: null } as never,
+    data: { guide, run: null, currentHeadSha: "head" },
+    running: false,
+    canWrite: true,
+    write: async () => {},
+  });
+  await page.viewport(1400, 800);
+  await using screen = await render(
+    <div className="h-[800px] w-[1400px]">
+      <PullRequestGuideTab
+        environmentId={EnvironmentId.make("environment")}
+        reference={{ ...reference, number: 4 }}
+        title="Test pull request"
+        workspaceRoot="/workspace"
+        active
+        getShortcutContext={getShortcutContext}
+        changes={{ additions: 4, deletions: 1, changedFiles: 1 }}
+        viewedFiles
+        canComment
+        rangeComments
+        completionScope={null}
+        onAskAboutLines={null}
+        onAskAboutGuide={null}
+        onFinishReview={null}
+        onOpenFile={() => {}}
+      />
+    </div>,
+  );
+  const context = screen.getByRole("complementary", { name: "Layer context" });
+  await expect.element(context.getByText("Each attempt waits longer than the last.")).toBeVisible();
+  await expect.element(screen.getByText("await wait(delay);")).toBeVisible();
+
+  await userEvent.click(context.getByRole("button", { name: "High complexity" }));
+  await expect.element(context.getByText("1 hidden by the complexity filter")).toBeVisible();
+  await expect
+    .element(context.getByRole("button", { name: /Wait between attempts/u }))
+    .not.toBeInTheDocument();
+
+  await userEvent.click(context.getByRole("button", { name: /Return the last attempt/u }));
+  await expect.element(context.getByText("The caller still gets the final result.")).toBeVisible();
+  await userEvent.click(context.getByRole("button", { name: "Comment", exact: true }));
+  await userEvent.fill(screen.getByRole("textbox"), "Why await here?");
+  await userEvent.click(context.getByRole("button", { name: "High complexity" }));
+  await userEvent.click(context.getByRole("button", { name: /Wait between attempts/u }));
+  await userEvent.click(context.getByRole("button", { name: "Comment", exact: true }).first());
+  await userEvent.click(screen.getByRole("button", { name: "Add to review" }));
+  await userEvent.click(context.getByRole("button", { name: "Comments 1" }));
+  await expect.element(context.getByText("Why await here?")).toBeVisible();
+  await expect.element(context.getByRole("button", { name: "retry.ts:5" })).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Mark viewed" }));
+  expect(filesViewed.setViewed).toHaveBeenCalledExactlyOnceWith(
+    "src/retry.ts",
+    true,
+    file!.newObjectId,
+  );
+});
+
+it("says which file to read first and why, then opens it at the line to start from", async () => {
+  const [file] = parsePatchFiles(retryPatch).flatMap((patch) => patch.files);
+  guideDiffFiles.set("src/retry.ts", file!);
+  const [first, second] = threeStopGuide.stops;
+  const guide: PullRequestReviewGuide = {
+    ...threeStopGuide,
+    overview: "Retries now wait between attempts.",
+    stops: [
+      { ...first!, files: [{ path: "src/log.ts" }, { path: "src/retry.test.ts" }] },
+      { ...second!, files: [{ path: "src/retry.ts" }, { path: "pnpm-lock.yaml" }] },
+    ],
+    fileReviews: [
+      {
+        path: "src/retry.ts",
+        purpose: "Sends a request again.",
+        change: "Now waits first.",
+        signals: [
+          { kind: "auth", note: "" },
+          { kind: "public-api", note: "" },
+          { kind: "shared", note: "14 callers" },
+        ],
+        lines: [{ line: 3, label: "the wait" }],
+        question: "Which caller cannot wait?",
+      },
+    ],
+  };
+  vi.mocked(useReviewGuideWriter).mockReturnValue({
+    query: { isPending: false, error: null } as never,
+    data: { guide, run: null, currentHeadSha: "head" },
+    running: false,
+    canWrite: true,
+    write: async () => {},
+  });
+  const onAskAboutGuide = vi.fn();
+  await page.viewport(1200, 800);
+  await using screen = await render(
+    <div className="h-[800px] w-[1200px]">
+      <PullRequestGuideTab
+        environmentId={EnvironmentId.make("environment")}
+        reference={{ ...reference, number: 5 }}
+        title="Test pull request"
+        workspaceRoot="/workspace"
+        active
+        getShortcutContext={getShortcutContext}
+        changes={{ additions: 4, deletions: 1, changedFiles: 4 }}
+        viewedFiles={false}
+        canComment={false}
+        rangeComments={false}
+        completionScope={null}
+        onAskAboutLines={null}
+        onAskAboutGuide={onAskAboutGuide}
+        onFinishReview={null}
+        onOpenFile={() => {}}
+      />
+    </div>,
+  );
+  const readFirst = screen.getByRole("region", { name: "Read first" });
+  await expect.element(readFirst.getByText("Read closely, score 7")).toBeInTheDocument();
+  await expect
+    .element(readFirst.getByRole("list", { name: "Why this score" }))
+    .toHaveTextContent("Sign-in or security+3Used by other code+2Many callers14 callers+2");
+  await expect.element(readFirst.getByText("1 to skim · 1 test · 1 generated")).toBeVisible();
+  await userEvent.click(readFirst.getByRole("button", { name: "Ask an agent" }));
+  expect(onAskAboutGuide).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ index: 1 }),
+    "Which caller cannot wait?",
+  );
+
+  const rail = screen.getByRole("navigation", { name: "Review tour" });
+  await userEvent.click(rail.getByRole("button", { name: "Files" }));
+  for (const [group, name] of [
+    ["Read closely", "retry.ts"],
+    ["Skim", "log.ts"],
+    ["Tests", "retry.test.ts"],
+  ] as const) {
+    const files = rail.getByRole("region", { name: group, exact: true });
+    await expect.element(files.getByText(name, { exact: true })).toBeVisible();
+  }
+  await expect.element(rail.getByRole("button", { name: /pnpm-lock/u })).not.toBeInTheDocument();
+
+  await userEvent.click(readFirst.getByRole("button", { name: "Line 3 the wait" }));
+  await expect.element(screen.getByText("Prose for the second layer.")).toBeVisible();
+  await expect.element(screen.getByText("await wait(delay);")).toBeVisible();
 });

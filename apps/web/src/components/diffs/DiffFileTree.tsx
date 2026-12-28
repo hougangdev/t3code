@@ -1,4 +1,4 @@
-import type { GitStatusEntry } from "@pierre/trees";
+import type { FileTreeRowDecoration, GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { T, useGT } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
@@ -40,6 +40,7 @@ interface DiffFileTreeProps {
   readonly onSelectFile: (path: string) => void;
   readonly selectedPath?: string | null;
   readonly revealRequestId?: number;
+  readonly rowMark?: ((path: string) => FileTreeRowDecoration | null) | undefined;
   readonly ariaLabel: string;
   readonly headerAccessory?: ReactNode;
   readonly footer?: ReactNode;
@@ -52,6 +53,7 @@ export function DiffFileTree({
   onSelectFile,
   selectedPath = null,
   revealRequestId = 0,
+  rowMark,
   ariaLabel,
   headerAccessory,
   footer,
@@ -94,6 +96,13 @@ export function DiffFileTree({
     }
   });
 
+  const rowMarkRef = useRef(rowMark);
+  const markRow = useStableCallback((modelPath: string) =>
+    modelPaths.includes(modelPath)
+      ? (rowMarkRef.current?.(presented.selectionPath(modelPath)) ?? null)
+      : null,
+  );
+
   const { model } = useFileTree({
     density: "compact",
     flattenEmptyDirectories: true,
@@ -101,6 +110,7 @@ export function DiffFileTree({
     icons,
     onSelectionChange: handleSelectionChange,
     paths: [],
+    renderRowDecoration: ({ item }) => markRow(item.path),
     search: false,
     sort: ordering.sort,
     unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
@@ -134,6 +144,13 @@ export function DiffFileTree({
   useEffect(() => {
     model.setIcons(icons);
   }, [icons, model]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- makes the Pierre tree model re-render row marks when they change
+  useEffect(() => {
+    if (rowMarkRef.current === rowMark) return;
+    rowMarkRef.current = rowMark;
+    model.setComposition(model.getComposition());
+  }, [model, rowMark]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies path updates, ordering and git status to the imperative Pierre file tree model
   useEffect(() => {

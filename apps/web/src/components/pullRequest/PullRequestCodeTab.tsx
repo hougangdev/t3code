@@ -84,6 +84,8 @@ import {
   canEditPullRequestComment,
   canResolvePullRequestThread,
 } from "@t3tools/client-runtime/pull-request-editing";
+import type { PullRequestReviewGuideFileReview } from "@t3tools/contracts/pullRequestReviewGuide";
+import { fileReviewScore, scoreImportance } from "@t3tools/client-runtime/review-guide-files";
 import { fileDiffRows } from "@t3tools/client-runtime/review-guide-tour";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
@@ -141,7 +143,7 @@ import {
   DropdownMenuTrigger,
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { Toggle, ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import {
   explainUnanchoredReviewSelection,
   getReviewPositionAnchor,
@@ -167,6 +169,8 @@ import {
 } from "./pullRequestReviewStore";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
+import { GuideFileList } from "./guide/GuideFileList";
+import { IMPORTANCE_STYLES } from "./guide/GuideFileScore";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipPath } from "../ui/tooltip";
 
@@ -215,6 +219,8 @@ type ReviewAnnotation = DiffLineAnnotation<ReviewAnnotationGroup>;
 const COMMIT_PAGE_SIZE = 10;
 
 const PULL_REQUEST_FILE_TREE_STORAGE_KEY = "t3code.pullRequestFileTreeOpen";
+const PULL_REQUEST_FILE_ORDER_STORAGE_KEY = "t3code.pullRequestFileOrder";
+const PullRequestFileOrder = Schema.Literals(["importance", "folder"]);
 
 interface DiffSlice {
   readonly source: PullRequestDiffResult;
@@ -504,6 +510,7 @@ function PullRequestCodeTab({
   revealRequest = null,
   revealUrl,
   onRevealSettled,
+  fileReviews,
 }: {
   scrollerRef: (node: HTMLDivElement | null) => void;
   environmentId: EnvironmentId;
@@ -524,6 +531,7 @@ function PullRequestCodeTab({
   /** A clicked link to a file or line range, until onRevealSettled reports it shown. */
   revealUrl?: string | undefined;
   onRevealSettled?: ((revealUrl: string) => void) | undefined;
+  fileReviews?: ReadonlyArray<PullRequestReviewGuideFileReview> | undefined;
   revealRequest?: PullRequestCodeReveal | null;
 }) {
   const gt = useGT();
@@ -550,6 +558,11 @@ function PullRequestCodeTab({
     PULL_REQUEST_FILE_TREE_STORAGE_KEY,
     false,
     Schema.Boolean,
+  );
+  const [fileOrder, setFileOrder] = useLocalStorage(
+    PULL_REQUEST_FILE_ORDER_STORAGE_KEY,
+    "importance",
+    PullRequestFileOrder,
   );
   const [hideTestFiles, setHideTestFiles] = useHideTestFiles();
   const [selectedLines, setSelectedLines] = useState<{
@@ -891,6 +904,21 @@ function PullRequestCodeTab({
     ),
   );
   const fileTreeEntries = diffFileTreeEntries(files);
+  const rankedReviews = commit === null ? fileReviews : undefined;
+  const reviewByPath = new Map(rankedReviews?.map((review) => [review.path, review]));
+  const loadedPaths = new Set(fileTreeEntries.map(({ path }) => path));
+  const scoredNotLoaded =
+    nextCursor === null
+      ? 0
+      : [...reviewByPath.keys()].filter((path) => !loadedPaths.has(path)).length;
+  const importanceMark = (path: string) => {
+    const review = reviewByPath.get(path);
+    if (review === undefined) return null;
+    const score = fileReviewScore(review);
+    const { label, treeColor } = IMPORTANCE_STYLES[scoreImportance(score)];
+    const text = `${score}`;
+    return { text, title: messages(label), parts: [{ text, color: treeColor }] };
+  };
   const threadsByPath = reviewThreadsByPath(detail.reviewThreads);
   // File membership does not guarantee a rendered hunk for the thread.
   const placedThreadIds = (() => {
@@ -2030,6 +2058,25 @@ function PullRequestCodeTab({
     </div>
   );
 
+  const loadMoreFiles =
+    nextCursor === null ? null : (
+      <div className="shrink-0 border-t border-border/60 p-2">
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          className="w-full"
+          disabled={diffQuery.isPending}
+          onClick={diffQuery.error !== null ? () => diffQuery.refresh() : loadNextSlice}
+        >
+          {diffQuery.error !== null
+            ? gt`Retry`
+            : diffQuery.isPending
+              ? gt`Loading more files...`
+              : gt`Load more files`}
+        </Button>
+      </div>
+    );
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
   const diffLoading = (
     <DiffPanelLoadingState
@@ -2219,39 +2266,61 @@ function PullRequestCodeTab({
             minWidth={192}
             resizeLabel={gt`Resize PR Code files`}
           >
-            <DiffFileTree
-              ariaLabel={gt`${select(
-                { term },
-                {
-                  mr: "Merge request",
-                  cr: "Change request",
-                  other: "Pull request",
-                },
-              )} #${{ number: detail.number }} files`}
-              entries={fileTreeEntries}
-              expansionKey={scopeKey}
-              onSelectFile={revealFile}
-              footer={
-                nextCursor === null ? null : (
-                  <div className="shrink-0 border-t border-border/60 p-2">
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      className="w-full"
-                      disabled={diffQuery.isPending}
-                      onClick={diffQuery.error !== null ? () => diffQuery.refresh() : loadNextSlice}
-                    >
-                      {diffQuery.error !== null
-                        ? gt`Retry`
-                        : diffQuery.isPending
-                          ? gt`Loading more files...`
-                          : gt`Load more files`}
-                    </Button>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {rankedReviews === undefined ? null : (
+                <div className="shrink-0 border-b border-border/60 p-2">
+                  <ToggleGroup
+                    aria-label={gt`Order files`}
+                    value={[fileOrder]}
+                    onValueChange={([next]) => {
+                      if (next !== undefined) setFileOrder(next as typeof fileOrder);
+                    }}
+                  >
+                    <ToggleGroupItem value="importance">
+                      <T>By importance</T>
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="folder">
+                      <T>By folder</T>
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                </div>
+              )}
+              {rankedReviews !== undefined && fileOrder === "importance" ? (
+                <>
+                  <div className="min-h-0 flex-1 overflow-y-auto p-2">
+                    <GuideFileList
+                      paths={fileTreeEntries.map(({ path }) => path)}
+                      reviews={rankedReviews}
+                      layerOf={null}
+                      isFileViewed={(path) => filesViewedEnabled && isFileViewed(path)}
+                      onSelectFile={revealFile}
+                    />
                   </div>
-                )
-              }
-            />
+                  {scoredNotLoaded > 0 ? (
+                    <p className="shrink-0 border-t border-border/60 px-4 py-2 text-xs text-muted-foreground tabular-nums">
+                      {gt`${plural({ scoredNotLoaded }, { one: part`${{ scoredNotLoaded }} scored file is not loaded yet`, other: part`${{ scoredNotLoaded }} scored files are not loaded yet` })}`}
+                    </p>
+                  ) : null}
+                  {loadMoreFiles}
+                </>
+              ) : (
+                <DiffFileTree
+                  rowMark={rankedReviews === undefined ? undefined : importanceMark}
+                  ariaLabel={gt`${select(
+                    { term },
+                    {
+                      mr: "Merge request",
+                      cr: "Change request",
+                      other: "Pull request",
+                    },
+                  )} #${{ number: detail.number }} files`}
+                  entries={fileTreeEntries}
+                  expansionKey={scopeKey}
+                  onSelectFile={revealFile}
+                  footer={loadMoreFiles}
+                />
+              )}
+            </div>
           </FileExplorerPane>
         ) : null}
       </div>

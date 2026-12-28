@@ -12,7 +12,8 @@ import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import type { ExcerptCommenting } from "./guide/GuideExcerpt";
+import type { GuideCommenting } from "./guide/GuideCommentDraft";
+import type { GuideChangeSize } from "./guide/GuideOverview";
 import { GuideProseContext } from "./guide/GuideProse";
 import { GuideTour } from "./guide/GuideTour";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
@@ -32,6 +33,8 @@ export function PullRequestGuideTab({
   workspaceRoot,
   active,
   getShortcutContext,
+  changes,
+  viewedFiles,
   canComment,
   rangeComments,
   completionScope,
@@ -47,6 +50,8 @@ export function PullRequestGuideTab({
   workspaceRoot: string;
   active: boolean;
   getShortcutContext: () => ShortcutMatchContext;
+  changes: GuideChangeSize;
+  viewedFiles: boolean;
   canComment: boolean;
   rangeComments: boolean;
   completionScope: PullRequestCompletionScope | null;
@@ -66,7 +71,7 @@ export function PullRequestGuideTab({
   const pending = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
   const removeComment = usePullRequestReviewStore((store) => store.removeComment);
-  const commenting: ExcerptCommenting | null =
+  const commenting: GuideCommenting | null =
     !canComment && onAskAboutLines === null
       ? null
       : {
@@ -160,7 +165,7 @@ export function PullRequestGuideTab({
           {running ? (
             gt`Lighthouse is reading the latest change. You will be told when it is ready.`
           ) : failure === null ? (
-            gt`This review is from before the latest push.`
+            gt`This review is from before the latest push, so its line numbers may be off.`
           ) : (
             <>
               <p>
@@ -185,6 +190,9 @@ export function PullRequestGuideTab({
         environmentId={environmentId}
         reference={reference}
         guide={guide}
+        stale={stale}
+        changes={changes}
+        viewedFiles={viewedFiles}
         banner={banner}
         runAgain={banner === null ? writeButton(gt`Run again`, "xs") : null}
         active={active}
@@ -193,7 +201,7 @@ export function PullRequestGuideTab({
         onAsk={
           onAskAboutGuide === null
             ? null
-            : (index, question) => {
+            : (index, question, lines) => {
                 const stop = guide.stops[index];
                 if (stop === undefined) return;
                 onAskAboutGuide(
@@ -202,7 +210,7 @@ export function PullRequestGuideTab({
                     title: stop.title,
                     summary: stop.summary,
                     attention: stop.attention?.note ?? null,
-                    excerpts: stop.excerpts,
+                    excerpts: lines === undefined ? stop.excerpts : [lines],
                   },
                   question,
                 );

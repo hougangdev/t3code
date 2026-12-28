@@ -1,13 +1,7 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  excerptExpansionOldContents,
-  excerptRows,
-  fileDiffRows,
-  guideDiffFiles,
-  rowsToPatch,
-} from "./reviewGuideTour.js";
+import { excerptRows, fileDiffRows, guideDiffFiles, rowsToPatch } from "./reviewGuideTour.js";
 
 const PATCH = `diff --git a/src/tray.ts b/src/tray.ts
 --- a/src/tray.ts
@@ -131,41 +125,6 @@ describe("rowsToPatch", () => {
     expect(patch).toContain("@@ -14,1 +15,1 @@");
     expect(patch).toContain("@@ -40,3 +41,2 @@");
   });
-});
-
-describe("excerptExpansionOldContents", () => {
-  const newFile = Array.from({ length: 50 }, (_, index) => `line ${index + 1}\n`);
-  newFile.splice(
-    9,
-    6,
-    "const a = 1;\n",
-    'const size = "xs";\n',
-    'const variant = "tray";\n',
-    "const b = 2;\n",
-    "const c = 3;\n",
-    "const d = 4;\n",
-  );
-  newFile.splice(40, 2, "keep();\n", "tail();\n");
-  const newContents = newFile.join("");
-
-  it.each([
-    {
-      name: "LF slice",
-      patch: PATCH,
-      start: 11,
-      end: 12,
-      newContents,
-      oldContents: [...newFile.slice(0, 10), "const size = pick();\n", ...newFile.slice(12)].join(
-        "",
-      ),
-    },
-  ])(
-    "puts back only the excerpt's lines and keeps both sides numbered as in the file: $name",
-    ({ patch, start, end, newContents, oldContents }) => {
-      const shown = excerptRows(fileDiffRows(parse(patch)), { side: "new", start, end });
-      expect(excerptExpansionOldContents(newContents, shown)).toBe(oldContents);
-    },
-  );
 });
 
 describe("guideDiffFiles", () => {
