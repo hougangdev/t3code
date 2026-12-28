@@ -102,6 +102,39 @@ describe("normalizeReviewGuide", () => {
     expect(result.stops).toHaveLength(1);
   });
 
+  it("keeps neighbouring summaries apart and combines overlapping ones", () => {
+    const summarised = (start: number, end: number, complexity: "high" | "low") => ({
+      ...excerpt("src/a.ts", start, end),
+      summary: `Lines ${start} to ${end}.`,
+      complexity,
+    });
+    const excerptsOf = (excerpts: PullRequestReviewGuideStop["excerpts"]) =>
+      normalizeReviewGuide(guide({ stops: [stop({ excerpts })] }), change).stops[0]?.excerpts;
+
+    expect(excerptsOf([summarised(40, 44, "low"), summarised(45, 50, "high")])).toEqual([
+      summarised(40, 44, "low"),
+      summarised(45, 50, "high"),
+    ]);
+    expect(excerptsOf([summarised(40, 46, "low"), summarised(45, 50, "high")])).toEqual([
+      {
+        ...summarised(40, 50, "high"),
+        summary: "Lines 40 to 46. Lines 45 to 50.",
+      },
+    ]);
+  });
+
+  it("puts a summary that spans two hunks on the first one only", () => {
+    const spanning = { ...excerpt("src/a.ts", 10, 59), summary: "Adds both.", complexity: "low" };
+    const result = normalizeReviewGuide(
+      guide({ stops: [stop({ excerpts: [spanning as never] })] }),
+      change,
+    );
+    expect(result.stops[0]?.excerpts).toEqual([
+      { ...excerpt("src/a.ts", 10, 14), summary: "Adds both.", complexity: "low" },
+      excerpt("src/a.ts", 40, 59),
+    ]);
+  });
+
   it("keeps one row per file, taking the first note a repeat offers", () => {
     const result = normalizeReviewGuide(
       guide({
@@ -215,6 +248,85 @@ describe("normalizeReviewGuide", () => {
       },
       { from: "b", to: "a", label: "past the end", citation: null },
       { from: "b", to: "a", label: "no file", citation: null },
+    ]);
+  });
+
+  it("keeps signals the diff supports and adds many callers and the size of a large change", () => {
+    const fileReview = (
+      path: string,
+      kinds: ReadonlyArray<"auth" | "untested" | "public-api">,
+      lines: ReadonlyArray<number> = [],
+      callers = 0,
+    ) => ({
+      path,
+      callers,
+      purpose: "Purpose.",
+      change: "Change.",
+      signals: kinds.map((kind) => ({ kind, note: "" })),
+      lines: lines.map((line) => ({ line, label: "Start here" })),
+      question: " ",
+    });
+    const filePatch = (path: string, count: number) => [
+      `diff --git a/${path} b/${path}`,
+      `--- a/${path}`,
+      `+++ b/${path}`,
+      `@@ -0,0 +1,${count} @@`,
+    ];
+    const paths = [
+      "src/sign.ts",
+      "src/sign.test.ts",
+      "src/session.ts",
+      "src/worker.ts",
+      "src/plain.ts",
+      "src/user.service.ts",
+      "src/user.controller.test.ts",
+      "src/gone.ts",
+      "src/gone.test.ts",
+      "pnpm-lock.yaml",
+    ];
+    const reviewed = normalizeReviewGuide(
+      guide({
+        fileReviews: [
+          fileReview("src/sign.ts", ["auth", "untested"], [4, 4, 90], 5),
+          fileReview("src/session.ts", ["untested", "untested"], [], 4),
+          fileReview("src/user.service.ts", ["untested"]),
+          fileReview("src/gone.ts", ["untested"]),
+          fileReview("src/sign.test.ts", ["auth"]),
+          fileReview("pnpm-lock.yaml", ["public-api"]),
+          fileReview("src/elsewhere.ts", ["auth"]),
+        ],
+      }),
+      parseReviewGuideChange(
+        `${paths.join("\0")}\0`,
+        [
+          ...filePatch("src/sign.ts", 12),
+          ...filePatch("src/sign.test.ts", 5),
+          ...filePatch("src/user.controller.test.ts", 5),
+          "diff --git a/src/gone.test.ts b/src/gone.test.ts",
+          "--- a/src/gone.test.ts",
+          "+++ /dev/null",
+          "@@ -1,9 +0,0 @@",
+          ...filePatch("src/session.ts", 150),
+          ...filePatch("src/worker.ts", 151),
+          ...filePatch("src/plain.ts", 3),
+          "",
+        ].join("\n"),
+      ),
+    ).fileReviews;
+
+    expect(
+      reviewed?.map(({ path, signals, lines, question }) => ({
+        path,
+        signals: signals.map(({ kind }) => kind),
+        lines: lines.map(({ line }) => line),
+        question,
+      })),
+    ).toEqual([
+      { path: "src/sign.ts", signals: ["auth", "shared"], lines: [4], question: undefined },
+      { path: "src/session.ts", signals: ["untested"], lines: [], question: undefined },
+      { path: "src/worker.ts", signals: ["large"], lines: [], question: undefined },
+      { path: "src/user.service.ts", signals: ["untested"], lines: [], question: undefined },
+      { path: "src/gone.ts", signals: ["untested"], lines: [], question: undefined },
     ]);
   });
 });
