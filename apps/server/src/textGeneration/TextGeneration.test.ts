@@ -33,6 +33,13 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 
+const emptyReviewGuide = JSON.stringify({
+  overview: "",
+  stops: [],
+  architecture: null,
+  blastRadius: null,
+});
+
 const makeStaticSnapshot = (snapshot: ServerProvider): ManagedServerProvider => ({
   resolveMaintenance: () =>
     Effect.succeed({ provider: snapshot.driver, packageName: null, update: null }),
@@ -276,7 +283,7 @@ it.effect.each(["openrouter", "opencode"] as const)(
         snapshot: makeStaticSnapshot(claudeSnapshot),
         orchestrationAdapter: makeTestOrchestrationAdapter(claude, driver),
         investigatesCheckout: true,
-        textGeneration: makeRecordingTextGeneration(calls, JSON.stringify({ stops: [] })),
+        textGeneration: makeRecordingTextGeneration(calls, emptyReviewGuide),
       } satisfies ProviderInstance;
       const writerId = ProviderInstanceId.make(writer);
       const openCodeDriver = ProviderDriverKind.make("opencode");
@@ -293,7 +300,7 @@ it.effect.each(["openrouter", "opencode"] as const)(
         }),
         orchestrationAdapter: makeTestOrchestrationAdapter(writerId, openCodeDriver),
         investigatesCheckout: false,
-        textGeneration: makeRecordingTextGeneration(calls, JSON.stringify({ stops: [] }), {
+        textGeneration: makeRecordingTextGeneration(calls, emptyReviewGuide, {
           investigatesCheckout: false,
         }),
       } satisfies ProviderInstance;

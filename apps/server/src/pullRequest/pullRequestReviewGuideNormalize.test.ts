@@ -136,4 +136,85 @@ describe("normalizeReviewGuide", () => {
       files: [{ path: "src/gone.ts" }, { path: "docs/readme.md" }],
     });
   });
+
+  it("renumbers the stops a stop builds on when an untitled one is dropped", () => {
+    const result = normalizeReviewGuide(
+      guide({
+        stops: [
+          stop({ title: "Contract", why: "Everything reads it.", buildsOn: [] }),
+          stop({ title: " " }),
+          stop({ title: "Service", why: " ", buildsOn: [3, 1, 1, 2, 9] }),
+          stop({ title: "Panel", buildsOn: [4, 3, 1] }),
+        ],
+      }),
+      change,
+    );
+    expect(result.stops.map(({ title, why, buildsOn }) => ({ title, why, buildsOn }))).toEqual([
+      { title: "Contract", why: "Everything reads it.", buildsOn: [] },
+      { title: "Service", why: undefined, buildsOn: [1] },
+      { title: "Panel", why: undefined, buildsOn: [1, 2] },
+      { title: "Other files", why: undefined, buildsOn: undefined },
+    ]);
+  });
+
+  it("drops architecture and blast radius entries that point at nothing", () => {
+    const component = {
+      systemId: "server",
+      kind: "Service",
+      summary: "",
+      status: "changed" as const,
+      paths: ["src/a.ts", ""],
+    };
+    const node = { kind: "", summary: "", path: null, role: "changed" as const };
+    const result = normalizeReviewGuide(
+      guide({
+        architecture: {
+          systems: [
+            { id: "server", name: "Server" },
+            { id: "empty", name: "Empty" },
+          ],
+          components: [
+            { ...component, id: "guide", name: "Guide" },
+            { ...component, id: "guide", name: "Repeat" },
+            { ...component, id: "lost", name: "Lost", systemId: "nowhere" },
+          ],
+          links: [{ from: "guide", to: "lost", label: "", status: "added" }],
+        },
+        blastRadius: {
+          nodes: [
+            { ...node, id: "a", name: "a" },
+            { ...node, id: "b", name: "b", role: "dependent" },
+          ],
+          links: [
+            { from: "b", to: "a", label: "calls", citation: { path: "b.ts", start: 2, end: 3 } },
+            {
+              from: "b",
+              to: "a",
+              label: "past the end",
+              citation: { path: "b.ts", start: 9, end: 9 },
+            },
+            { from: "b", to: "a", label: "no file", citation: { path: "c.ts", start: 1, end: 1 } },
+            { from: "b", to: "gone", label: "", citation: null },
+          ],
+        },
+      }),
+      change,
+      new Map([["b.ts", ["one", "two", "three", "four"]]]),
+    );
+    expect(result.architecture).toEqual({
+      systems: [{ id: "server", name: "Server" }],
+      components: [{ ...component, id: "guide", name: "Guide", paths: ["src/a.ts"] }],
+      links: [],
+    });
+    expect(result.blastRadius?.links).toEqual([
+      {
+        from: "b",
+        to: "a",
+        label: "calls",
+        citation: { path: "b.ts", start: 2, end: 3, code: "two\nthree" },
+      },
+      { from: "b", to: "a", label: "past the end", citation: null },
+      { from: "b", to: "a", label: "no file", citation: null },
+    ]);
+  });
 });
