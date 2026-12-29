@@ -5,6 +5,8 @@ import {
   type PullRequestReviewGuideBlastRadius,
   type PullRequestReviewGuideExcerpt,
   type PullRequestReviewGuideFileReview,
+  type PullRequestReviewGuideIncomplete,
+  PullRequestReviewGuideSection,
   type PullRequestReviewGuideStop,
 } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { ReviewGuideGenerationResult } from "@t3tools/provider-core/server/textGeneration";
@@ -17,6 +19,10 @@ const MAX_CITATION_LINE_LENGTH = 400;
 const MAX_REVIEW_LINES = 3;
 const LARGE_FILE_CHANGED_LINES = 150;
 const MANY_CALLERS = 5;
+const LARGE_CHANGE_CODE_FILES = 10;
+const LARGE_CHANGE_CODE_LINES = 500;
+const MANY_UNPLACED_FILES = 5;
+const MANY_UNPLACED_SHARE = 0.1;
 
 interface LineRange {
   readonly start: number;
@@ -161,6 +167,13 @@ function mergeExcerpts(
 
 const nonEmpty = (value: string) => value.trim() !== "";
 
+const PLACEHOLDER_WORD = /^(?:todo|tbd|placeholder|x+)[.!]*$/iu;
+
+function isPlaceholder(text: string): boolean {
+  const letters = text.match(/\p{L}/gu)?.length ?? 0;
+  return letters < 2 || PLACEHOLDER_WORD.test(text.trim());
+}
+
 function uniqueById<Item extends { readonly id: string; readonly name: string }>(
   items: ReadonlyArray<Item>,
 ): Array<Item> {
@@ -270,6 +283,13 @@ function namesWithChangedTests(change: ReviewGuideChange): ReadonlySet<string> {
   return new Set(names.filter((name) => name !== "index"));
 }
 
+function changedLineCount(hunks: FileHunks | undefined): number {
+  return [...(hunks?.new ?? []), ...(hunks?.old ?? [])].reduce(
+    (total, { start, end }) => total + end - start + 1,
+    0,
+  );
+}
+
 function normalizeFileReviews(
   reviews: ReadonlyArray<GeneratedFileReview>,
   change: ReviewGuideChange,
@@ -281,10 +301,6 @@ function normalizeFileReviews(
     if (fileKind !== "code" && fileKind !== "docs") return [];
     const review = reviewOf.get(path);
     const hunks = change.hunks.get(path);
-    const changedLines = [...(hunks?.new ?? []), ...(hunks?.old ?? [])].reduce(
-      (total, { start, end }) => total + end - start + 1,
-      0,
-    );
     const hasNoTest = fileKind === "code" && !testedNames.has(nameWithoutExtension(path));
     const signals = new Map(
       review?.signals
@@ -294,7 +310,7 @@ function normalizeFileReviews(
     if (review !== undefined && review.callers >= MANY_CALLERS) {
       signals.set("shared", { kind: "shared", note: String(review.callers) });
     }
-    if (fileKind === "code" && changedLines > LARGE_FILE_CHANGED_LINES) {
+    if (fileKind === "code" && changedLineCount(hunks) > LARGE_FILE_CHANGED_LINES) {
       signals.set("large", { kind: "large", note: "" });
     }
     if (signals.size === 0) return [];
@@ -328,11 +344,75 @@ function earlierStopNumbers(
   return [...new Set(numbers)].filter((number) => number < stopNumber).sort((a, b) => a - b);
 }
 
+type NormalizedReviewGuide = Omit<
+  PullRequestReviewGuide,
+  "headSha" | "generatedAt" | "modelSelection"
+>;
+
+function isLargeChange(change: ReviewGuideChange): boolean {
+  const codeFiles = change.files.filter((path) => classifyChangedFile(path) === "code");
+  const changedLines = codeFiles.reduce(
+    (total, path) => total + changedLineCount(change.hunks.get(path)),
+    0,
+  );
+  return codeFiles.length >= LARGE_CHANGE_CODE_FILES && changedLines >= LARGE_CHANGE_CODE_LINES;
+}
+
+function hasUnfinishedText({ title, summary, why }: ReviewGuideGenerationResult["stops"][number]) {
+  return (
+    isPlaceholder(title) ||
+    isPlaceholder(summary) ||
+    (why !== undefined && nonEmpty(why) && isPlaceholder(why))
+  );
+}
+
+function findIncomplete(
+  generated: ReviewGuideGenerationResult,
+  { architecture, blastRadius }: NormalizedReviewGuide,
+  change: ReviewGuideChange,
+  unplacedFiles: number,
+): PullRequestReviewGuideIncomplete | null {
+  if (change.files.length === 0) return null;
+  const { overview, stops, fileReviews } = generated;
+  const large = isLargeChange(change);
+  const unfinished: Record<PullRequestReviewGuideSection, boolean> = {
+    overview: overview !== undefined && isPlaceholder(overview),
+    layers: stops.length === 0 || stops.some(hasUnfinishedText),
+    "file-reviews": large && fileReviews?.every(({ purpose }) => isPlaceholder(purpose)) === true,
+    "blast-radius": large && blastRadius === null,
+    architecture: large && architecture === null,
+  };
+  const manyUnplaced =
+    unplacedFiles === change.files.length ||
+    (unplacedFiles >= MANY_UNPLACED_FILES &&
+      unplacedFiles >= change.files.length * MANY_UNPLACED_SHARE);
+  const sections = PullRequestReviewGuideSection.literals.filter((section) => unfinished[section]);
+  return sections.length === 0 && !manyUnplaced
+    ? null
+    : { sections, unplacedFiles: manyUnplaced ? unplacedFiles : 0 };
+}
+
+function missingPartCount({ incomplete }: NormalizedReviewGuide): number {
+  if (incomplete === undefined) return 0;
+  return incomplete.sections.length + (incomplete.unplacedFiles > 0 ? 1 : 0);
+}
+
+export function moreCompleteReviewGuide(
+  first: NormalizedReviewGuide,
+  second: NormalizedReviewGuide,
+): NormalizedReviewGuide {
+  const firstMissing = missingPartCount(first);
+  const secondMissing = missingPartCount(second);
+  if (firstMissing !== secondMissing) return secondMissing < firstMissing ? second : first;
+  const unplacedFiles = (guide: NormalizedReviewGuide) => guide.incomplete?.unplacedFiles ?? 0;
+  return unplacedFiles(second) < unplacedFiles(first) ? second : first;
+}
+
 export function normalizeReviewGuide(
   guide: ReviewGuideGenerationResult,
   change: ReviewGuideChange,
   citedFiles: CitedFiles = new Map(),
-): Omit<PullRequestReviewGuide, "headSha" | "generatedAt" | "modelSelection"> {
+): NormalizedReviewGuide {
   const changed = new Set(change.files);
   const inChange = (path: string) => changed.has(path);
 
@@ -366,7 +446,7 @@ export function normalizeReviewGuide(
             ),
         ),
         questions: stop.questions.filter(nonEmpty),
-        ...(why?.trim() ? { why } : {}),
+        ...(why === undefined || isPlaceholder(why) ? {} : { why }),
         ...(buildsOn === undefined
           ? {}
           : { buildsOn: earlierStopNumbers(buildsOn, index + 1, keptNumbers) }),
@@ -402,7 +482,7 @@ export function normalizeReviewGuide(
   }
 
   const { overview, architecture, blastRadius, fileReviews } = guide;
-  return {
+  const normalized: NormalizedReviewGuide = {
     stops,
     ...(overview?.trim() ? { overview } : {}),
     ...(architecture === undefined
@@ -415,4 +495,6 @@ export function normalizeReviewGuide(
       ? {}
       : { fileReviews: normalizeFileReviews(fileReviews, change) }),
   };
+  const incomplete = findIncomplete(guide, normalized, change, unplaced.length);
+  return incomplete === null ? normalized : { ...normalized, incomplete };
 }

@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 
 const GuidePath = Schema.NonEmptyString;
@@ -142,6 +142,21 @@ export const PullRequestReviewGuideFileReview = Schema.Struct({
 });
 export type PullRequestReviewGuideFileReview = typeof PullRequestReviewGuideFileReview.Type;
 
+export const PullRequestReviewGuideSection = Schema.Literals([
+  "overview",
+  "layers",
+  "file-reviews",
+  "blast-radius",
+  "architecture",
+]);
+export type PullRequestReviewGuideSection = typeof PullRequestReviewGuideSection.Type;
+
+export const PullRequestReviewGuideIncomplete = Schema.Struct({
+  sections: Schema.Array(PullRequestReviewGuideSection),
+  unplacedFiles: NonNegativeInt,
+});
+export type PullRequestReviewGuideIncomplete = typeof PullRequestReviewGuideIncomplete.Type;
+
 export const PullRequestReviewGuide = Schema.Struct({
   headSha: TrimmedNonEmptyString,
   generatedAt: IsoDateTime,
@@ -151,6 +166,7 @@ export const PullRequestReviewGuide = Schema.Struct({
   architecture: Schema.optionalKey(Schema.NullOr(PullRequestReviewGuideArchitecture)),
   blastRadius: Schema.optionalKey(Schema.NullOr(PullRequestReviewGuideBlastRadius)),
   fileReviews: Schema.optionalKey(Schema.Array(PullRequestReviewGuideFileReview)),
+  incomplete: Schema.optionalKey(PullRequestReviewGuideIncomplete),
 });
 export type PullRequestReviewGuide = typeof PullRequestReviewGuide.Type;
 

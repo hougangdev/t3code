@@ -2,7 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { ReviewGuideGenerationResult } from "@t3tools/provider-core/server/textGeneration";
 
-import { normalizeReviewGuide, parseReviewGuideChange } from "./pullRequestReviewGuideNormalize.ts";
+import {
+  moreCompleteReviewGuide,
+  normalizeReviewGuide,
+  parseReviewGuideChange,
+} from "./pullRequestReviewGuideNormalize.ts";
 
 const patch = [
   "diff --git a/src/a.ts b/src/a.ts",
@@ -328,5 +332,134 @@ describe("normalizeReviewGuide", () => {
       { path: "src/user.service.ts", signals: ["untested"], lines: [], question: undefined },
       { path: "src/gone.ts", signals: ["untested"], lines: [], question: undefined },
     ]);
+  });
+});
+
+describe("an incomplete review guide", () => {
+  const paths = Array.from({ length: 40 }, (_, index) => `src/part${index}.ts`);
+  const changeOf = (files: ReadonlyArray<string>, linesPerFile: number) =>
+    parseReviewGuideChange(
+      files.map((path) => `${path}\0`).join(""),
+      files
+        .flatMap((path) => [
+          `diff --git a/${path} b/${path}`,
+          `--- a/${path}`,
+          `+++ b/${path}`,
+          `@@ -0,0 +1,${linesPerFile} @@`,
+          "+added",
+        ])
+        .join("\n"),
+    );
+  const large = changeOf(paths, 20);
+  const layer = (files: ReadonlyArray<string>) =>
+    stop({
+      title: "Add the queue",
+      summary: "Jobs now wait in a queue.",
+      why: "Every later layer reads the queue.",
+      files: files.map((path) => ({ path })),
+    });
+  const finished: ReviewGuideGenerationResult = {
+    overview: "Moves jobs onto a queue.",
+    stops: [layer(paths)],
+    fileReviews: [
+      {
+        path: paths[0]!,
+        purpose: "Holds the jobs.",
+        change: "Adds the queue.",
+        signals: [{ kind: "public-api", note: "new queue" }],
+        callers: 0,
+        lines: [],
+      },
+    ],
+    architecture: {
+      systems: [{ id: "app", name: "App" }],
+      components: [
+        {
+          id: "queue",
+          systemId: "app",
+          name: "Queue",
+          kind: "Service",
+          summary: "Holds the jobs.",
+          status: "added",
+          paths: [paths[0]!],
+        },
+      ],
+      links: [],
+    },
+    blastRadius: {
+      nodes: [
+        {
+          id: "queue",
+          name: "Queue",
+          kind: "class",
+          role: "added",
+          summary: "Holds the jobs.",
+          path: paths[0]!,
+        },
+      ],
+      links: [],
+    },
+  };
+  const withoutMaps = { fileReviews: [], architecture: null, blastRadius: null };
+  const stoppedEarly: ReviewGuideGenerationResult = {
+    ...finished,
+    ...withoutMaps,
+    stops: [layer(paths.slice(0, 30)), { ...layer([]), why: "x" }],
+  };
+
+  it.each([
+    ["a finished review of a large change", large, finished],
+    [
+      "a small change with nothing to map",
+      changeOf(paths.slice(0, 3), 20),
+      { ...finished, ...withoutMaps, stops: [layer(paths.slice(0, 3))] },
+    ],
+    [
+      "a rename across many files with nothing to map",
+      changeOf(paths, 2),
+      { ...finished, ...withoutMaps },
+    ],
+    [
+      "a large change with a few files left out",
+      large,
+      { ...finished, stops: [layer(paths.slice(0, 37))] },
+    ],
+    [
+      "a layer that gives no reason for its place",
+      large,
+      { ...finished, stops: [{ ...layer(paths), why: "" }] },
+    ],
+  ] as const)("is not %s", (_, reviewed, generated) => {
+    expect(normalizeReviewGuide(generated, reviewed).incomplete).toBeUndefined();
+  });
+
+  it("lists what is missing when the agent stopped partway, and drops its placeholder", () => {
+    const result = normalizeReviewGuide(stoppedEarly, large);
+    expect(result.incomplete).toEqual({
+      sections: ["layers", "file-reviews", "blast-radius", "architecture"],
+      unplacedFiles: 10,
+    });
+    expect(result.stops.map(({ why }) => why)).toEqual([
+      "Every later layer reads the queue.",
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("is reported for a small change that no layer covers", () => {
+    const small = changeOf(paths.slice(0, 2), 5);
+    expect(normalizeReviewGuide({ ...finished, stops: [] }, small).incomplete).toEqual({
+      sections: ["layers"],
+      unplacedFiles: 2,
+    });
+  });
+
+  it("gives way to the answer that is missing less", () => {
+    const worse = normalizeReviewGuide(stoppedEarly, large);
+    const better = normalizeReviewGuide({ ...finished, architecture: null }, large);
+    const complete = normalizeReviewGuide(finished, large);
+    expect(moreCompleteReviewGuide(worse, better)).toBe(better);
+    expect(moreCompleteReviewGuide(better, worse)).toBe(better);
+    expect(moreCompleteReviewGuide(better, complete)).toBe(complete);
   });
 });

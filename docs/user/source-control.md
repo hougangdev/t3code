@@ -90,6 +90,8 @@ On the two maps, drag or scroll to move around, zoom with Ctrl or ⌘ and scroll
 
 Lighthouse also scores files by how closely to read them. The score adds up the signals listed beside the file, such as a change to sign-in or security (+3), deleted data (+3), many callers (+2) or no changed test (+2). At 6 or more, read the file closely; at 3 to 5, read it; below 3, skim it. A score says where to look, not that something is wrong. The same number appears in the **Files** list, on layers, on both maps and in the **Code** tab's file tree, which you can order **By importance** or **By folder**. Tests are listed apart without a score, and so are generated and lock files. To score code that matters in your repository, name it in **Lighthouse instructions**.
 
+If the agent stops before it finishes a review, Lighthouse runs it once more. If that one is unfinished too, the review opens with a notice that lists what is missing.
+
 Nothing runs until you ask. Hide the tab in **Settings → Source control & issues → Lighthouse**. The mobile apps show the layers in a tab called **Guide**.
 
 - Customize emphasis/ordering via **Lighthouse instructions** in **Settings → Source control & issues** (project-overridable).
