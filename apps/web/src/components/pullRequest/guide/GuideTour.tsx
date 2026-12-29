@@ -30,6 +30,7 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { Button } from "../../ui/button";
 import { GuideArchitecture } from "./GuideArchitecture";
 import { GuideBlastRadius } from "./GuideBlastRadius";
+import { GuideMapEmpty } from "./GuideMap";
 import { GuideOverview, type GuideChangeSize } from "./GuideOverview";
 import { GuideRail } from "./GuideRail";
 import { GuideViewHeader } from "./GuideViewHeader";
@@ -255,6 +256,11 @@ export function GuideTour({
               onOpenFile={goToFile}
               onAsk={onAsk}
             />
+          ) : (view === "blast-radius" || view === "architecture") &&
+            guide.incomplete?.sections.includes(view) ? (
+            <GuideMapEmpty>
+              <T>Lighthouse did not finish this map.</T>
+            </GuideMapEmpty>
           ) : view === "blast-radius" ? (
             <GuideBlastRadius blastRadius={guide.blastRadius ?? null} {...mapActions} />
           ) : view === "architecture" ? (

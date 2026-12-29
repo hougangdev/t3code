@@ -495,6 +495,72 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
     }),
   );
 
+  const layerOf = (title: string, files: ReadonlyArray<{ readonly path: string }>) => ({
+    title,
+    summary: "Writes ten lines.",
+    attention: null,
+    excerpts: [],
+    files,
+    notes: [],
+    questions: [],
+  });
+  const finished = Effect.succeed({
+    stops: [layerOf("Add the feature", [{ path: "feature.txt" }])],
+  });
+  const unfinished = Effect.succeed({ stops: [layerOf("Start the feature", [])] });
+  const failed = Effect.fail(
+    new TextGenerationError({
+      operation: "generateReviewGuide",
+      detail: "The agent did not answer.",
+    }),
+  );
+  const nothingPlaced = { sections: [], unplacedFiles: 1 };
+
+  it.effect.each([
+    {
+      retry: "finishes",
+      answers: [unfinished, finished],
+      title: "Add the feature",
+      incomplete: undefined,
+    },
+    {
+      retry: "is unfinished too",
+      answers: [unfinished, unfinished],
+      title: "Start the feature",
+      incomplete: nothingPlaced,
+    },
+    {
+      retry: "fails",
+      answers: [unfinished, failed],
+      title: "Start the feature",
+      incomplete: nothingPlaced,
+    },
+    {
+      retry: "is not needed",
+      answers: [finished],
+      title: "Add the feature",
+      incomplete: undefined,
+    },
+  ])("generates an unfinished guide once more: retry $retry", ({ answers, title, incomplete }) =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const stored = yield* Deferred.make<void>();
+      let calls = 0;
+      const service = yield* makeService({
+        ...repositories,
+        stored,
+        generate: () => Effect.suspend(() => answers[calls++] ?? Effect.die("One run too many")),
+      });
+      const runs = yield* watchRuns;
+      yield* runs.generate(service, reference);
+      const result = yield* runs.settled(service, reference);
+      assert.isNull(result.run, JSON.stringify(result.run));
+      assert.strictEqual(calls, answers.length);
+      assert.strictEqual(result.guide?.stops[0]?.title, title);
+      assert.deepStrictEqual(result.guide?.incomplete, incomplete);
+    }),
+  );
+
   it.effect("writes a guide for a pull request on a fork whose canonical key is its upstream", () =>
     Effect.gen(function* () {
       const repositories = yield* makeRepositories;

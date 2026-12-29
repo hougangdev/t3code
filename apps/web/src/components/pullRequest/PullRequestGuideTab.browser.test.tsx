@@ -499,3 +499,57 @@ it("says which file to read first and why, then opens it at the line to start fr
   await expect.element(screen.getByText("Prose for the second layer.")).toBeVisible();
   await expect.element(screen.getByText("await wait(delay);")).toBeVisible();
 });
+
+it("says what an unfinished review is missing, on the review and on the missing map", async () => {
+  vi.mocked(useReviewGuideWriter).mockReturnValue({
+    query: { isPending: false, error: null } as never,
+    data: {
+      guide: {
+        ...threeStopGuide,
+        overview: "Retries now wait between attempts.",
+        architecture: null,
+        blastRadius: null,
+        incomplete: { sections: ["layers", "blast-radius"], unplacedFiles: 12 },
+      },
+      run: null,
+      currentHeadSha: "head",
+    },
+    running: false,
+    canWrite: true,
+    write: async () => {},
+  });
+  await page.viewport(1200, 800);
+  await using screen = await render(
+    <div className="h-[800px] w-[1200px]">
+      <PullRequestGuideTab
+        environmentId={EnvironmentId.make("environment")}
+        reference={{ ...reference, number: 6 }}
+        title="Test pull request"
+        workspaceRoot="/workspace"
+        active
+        getShortcutContext={getShortcutContext}
+        changes={{ additions: 900, deletions: 3, changedFiles: 40 }}
+        viewedFiles={false}
+        canComment={false}
+        rangeComments={false}
+        completionScope={null}
+        onAskAboutLines={null}
+        onAskAboutGuide={null}
+        onFinishReview={null}
+        onOpenFile={() => {}}
+      />
+    </div>,
+  );
+  await expect
+    .element(screen.getByRole("alert").getByRole("list"))
+    .toHaveTextContent(
+      "The text of one or more layersBlast radius12 changed files, listed under Other files",
+    );
+
+  await userEvent.keyboard("j");
+  await expect.element(screen.getByText("Lighthouse did not finish this map.")).toBeVisible();
+  await userEvent.keyboard("j");
+  await expect
+    .element(screen.getByText("This change does not add, remove or rewire any part of the system."))
+    .toBeVisible();
+});

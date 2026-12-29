@@ -1,8 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { PullRequestReviewGuideIncomplete } from "@t3tools/contracts/pullRequestReviewGuide";
 import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import { Link } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import { TowerControlIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
 
@@ -15,6 +16,7 @@ import { Spinner } from "../ui/spinner";
 import type { GuideCommenting } from "./guide/GuideCommentDraft";
 import type { GuideChangeSize } from "./guide/GuideOverview";
 import { GuideProseContext } from "./guide/GuideProse";
+import { GUIDE_VIEW_LABELS } from "./guide/GuideRail";
 import { GuideTour } from "./guide/GuideTour";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
 import type { GuideQuestionSubject } from "./pullRequestDetail.logic";
@@ -158,23 +160,30 @@ export function PullRequestGuideTab({
   }
 
   const banner =
-    stale || failure !== null || running ? (
+    stale || failure !== null || running || guide.incomplete !== undefined ? (
       <Alert variant={running ? "info" : "warning"}>
         {running ? <Spinner /> : <TriangleAlertIcon />}
         <AlertDescription>
           {running ? (
             gt`Lighthouse is reading the latest change. You will be told when it is ready.`
-          ) : failure === null ? (
-            gt`This review is from before the latest push, so its line numbers may be off.`
           ) : (
             <>
-              <p>
-                <T>
-                  Lighthouse could not finish. Check the Lighthouse model in{" "}
-                  <Link {...guideSettings}>Settings → Source control & issues</Link>.
-                </T>
-              </p>
-              <FailureDetails detail={failure} />
+              {failure !== null ? (
+                <>
+                  <p>
+                    <T>
+                      Lighthouse could not finish. Check the Lighthouse model in{" "}
+                      <Link {...guideSettings}>Settings → Source control & issues</Link>.
+                    </T>
+                  </p>
+                  <FailureDetails detail={failure} />
+                </>
+              ) : stale ? (
+                <p>{gt`This review is from before the latest push, so its line numbers may be off.`}</p>
+              ) : null}
+              {guide.incomplete === undefined ? null : (
+                <IncompleteDetails incomplete={guide.incomplete} />
+              )}
             </>
           )}
         </AlertDescription>
@@ -237,6 +246,43 @@ export function PullRequestGuideTab({
         onOpenFile={onOpenFile}
       />
     </GuideProseContext>
+  );
+}
+
+const INCOMPLETE_SECTION_LABELS = {
+  overview: GUIDE_VIEW_LABELS.overview.label,
+  layers: msg("The text of one or more layers"),
+  "file-reviews": msg("Which files to read closely"),
+  "blast-radius": GUIDE_VIEW_LABELS["blast-radius"].label,
+  architecture: GUIDE_VIEW_LABELS.architecture.label,
+};
+
+function IncompleteDetails({ incomplete }: { incomplete: PullRequestReviewGuideIncomplete }) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const { sections, unplacedFiles } = incomplete;
+  return (
+    <>
+      <p>
+        <T>This review is incomplete. Lighthouse did not finish:</T>
+      </p>
+      <ul className="list-disc ps-5">
+        {sections.map((section) => (
+          <li key={section}>{resolve(INCOMPLETE_SECTION_LABELS[section])}</li>
+        ))}
+        {unplacedFiles === 0 ? null : (
+          <li>
+            {gt`${plural(
+              { count: unplacedFiles },
+              {
+                one: part`${{ count: unplacedFiles }} changed file, listed under Other files`,
+                other: part`${{ count: unplacedFiles }} changed files, listed under Other files`,
+              },
+            )}`}
+          </li>
+        )}
+      </ul>
+    </>
   );
 }
 

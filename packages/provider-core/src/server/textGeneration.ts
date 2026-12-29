@@ -113,7 +113,7 @@ export interface ReviewGuideGenerationInput {
 
 export interface ReviewGuideGenerationResult extends Omit<
   PullRequestReviewGuide,
-  "headSha" | "generatedAt" | "modelSelection" | "blastRadius" | "fileReviews"
+  "headSha" | "generatedAt" | "modelSelection" | "blastRadius" | "fileReviews" | "incomplete"
 > {
   readonly fileReviews?: ReadonlyArray<
     PullRequestReviewGuideFileReview & { readonly callers: number }

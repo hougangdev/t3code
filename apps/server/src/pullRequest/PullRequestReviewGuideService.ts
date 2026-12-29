@@ -45,6 +45,7 @@ import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyn
 import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
 import {
   citedPaths,
+  moreCompleteReviewGuide,
   normalizeReviewGuide,
   parseReviewGuideChange,
 } from "./pullRequestReviewGuideNormalize.ts";
@@ -503,7 +504,7 @@ const make = Effect.gen(function* () {
       providers,
       input.projectId,
     );
-    const { generated, change, citedFiles } = yield* checkoutHead(
+    const written = yield* checkoutHead(
       workspaceRoot,
       locator,
       detail,
@@ -513,9 +514,10 @@ const make = Effect.gen(function* () {
       settings.worktreesDirectory,
     ).pipe(
       Effect.flatMap((checkout) =>
-        Effect.all(
-          {
-            generated: textGeneration.generateReviewGuide({
+        Effect.gen(function* () {
+          const change = yield* readChange(checkout.path, checkout.baseCommit);
+          const generateNormalizedGuide = textGeneration
+            .generateReviewGuide({
               ...reviewGuideInputFromPullRequest(detail, activity, checkout.baseCommit),
               cwd: checkout.path,
               projectCwd: workspaceRoot,
@@ -523,17 +525,30 @@ const make = Effect.gen(function* () {
               projectId: input.projectId,
               instructions: projectSettings.reviewGuideInstructions,
               stack: checkout.stack,
-            }),
-            change: readChange(checkout.path, checkout.baseCommit),
-          },
-          { concurrency: "unbounded" },
-        ).pipe(
-          Effect.flatMap((answer) =>
-            readCitedFiles(checkout.path, citedPaths(answer.generated)).pipe(
-              Effect.map((citedFiles) => ({ ...answer, citedFiles })),
+            })
+            .pipe(
+              Effect.flatMap((generated) =>
+                readCitedFiles(checkout.path, citedPaths(generated)).pipe(
+                  Effect.map((citedFiles) => normalizeReviewGuide(generated, change, citedFiles)),
+                ),
+              ),
+            );
+          const first = yield* generateNormalizedGuide;
+          if (first.incomplete === undefined || !(yield* owns)) return first;
+          yield* Effect.logWarning("Review guide is incomplete, generating it again", {
+            key: keyString(key),
+            ...first.incomplete,
+          });
+          return yield* generateNormalizedGuide.pipe(
+            Effect.map((second) => moreCompleteReviewGuide(first, second)),
+            Effect.catch((error) =>
+              Effect.logWarning("Review guide retry failed, keeping the incomplete one", {
+                key: keyString(key),
+                detail: error.detail,
+              }).pipe(Effect.as(first)),
             ),
-          ),
-        ),
+          );
+        }),
       ),
       Effect.scoped,
     );
@@ -541,7 +556,7 @@ const make = Effect.gen(function* () {
       headSha,
       generatedAt: yield* nowIso,
       modelSelection,
-      ...normalizeReviewGuide(generated, change, citedFiles),
+      ...written,
     };
     yield* ownership.withPermits(1)(
       Effect.gen(function* () {
