@@ -1,6 +1,6 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { T, useGT } from "gt-react-native";
 import { useEffect, useMemo } from "react";
 import { Pressable, View } from "react-native";
 import { AppBar } from "../../../components/ui/AppBar";
@@ -36,14 +36,6 @@ export type GuideStopParams = PullRequestParams & {
   readonly guideGeneratedAt: string;
 };
 
-const attentionLabels = {
-  tradeoff: msg("A tradeoff to weigh"),
-  contract: msg("A contract to check"),
-  product: msg("A product call"),
-  risk: msg("A risk to judge"),
-  accessibility: msg("An accessibility call"),
-};
-
 export function PullRequestGuideContent({
   params,
   visible = true,
@@ -53,7 +45,7 @@ export function PullRequestGuideContent({
 }) {
   const navigation = useNavigation();
   const state = useReviewGuide(params, visible);
-  const { guide, stale } = reviewGuideState(state.data);
+  const { guideWithStops: guide, stale } = reviewGuideState(state.data);
   return (
     <Animated.View layout={PR_ROW_LAYOUT} className="w-full max-w-[760px] self-center">
       {!state.enabled ? (
@@ -99,13 +91,12 @@ export function PullRequestGuideContent({
 export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideStopParams>) {
   const navigation = useNavigation();
   const gt = useGT();
-  const m = useMessages();
   const state = useReviewGuide(route.params);
   const detail = useEnvironmentQuery(composerPullRequests.detail(pullRequestTarget(route.params)));
   const permissions = usePullRequestPermissions(route.params, detail.data);
   const canReview =
     permissions.verdicts.length > 0 && detail.data?.headSha === route.params.guideHeadSha;
-  const { guide, stale } = reviewGuideState(state.data);
+  const { guideWithStops: guide, stale } = reviewGuideState(state.data);
   const position = Math.max(0, Math.min(route.params.position, (guide?.stops.length ?? 1) - 1));
   const stop = guide?.stops[Math.max(0, position)];
   const diff = usePullRequestDiff(
@@ -172,17 +163,6 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                 <GuideNotice state={state} />
                 <Text className="text-2xl leading-8 font-t3-semibold">{stop.title}</Text>
                 <PullRequestMarkdown lineBreaks={false} markdown={stop.summary} />
-                {stop.attention ? (
-                  <View className="gap-3 rounded-xl border border-border bg-grouped-card p-4">
-                    <View className="flex-row items-center gap-2">
-                      <SymbolView name="eye" size={17} tintColorClassName="accent-icon-muted" />
-                      <Text className="text-sm font-t3-semibold">
-                        {m(attentionLabels[stop.attention.kind])}
-                      </Text>
-                    </View>
-                    <PullRequestMarkdown lineBreaks={false} markdown={stop.attention.note} />
-                  </View>
-                ) : null}
                 {stale ? (
                   <Text className="text-sm text-foreground-muted">
                     <T>Excerpts are hidden until the guide is rewritten for the current head.</T>

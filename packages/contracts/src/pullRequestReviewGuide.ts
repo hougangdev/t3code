@@ -181,11 +181,13 @@ export const PullRequestReviewGuideRun = Schema.Union([
     headSha: TrimmedNonEmptyString,
     startedAt: IsoDateTime,
     finishedParts: Schema.optionalKey(Schema.Array(PullRequestReviewGuidePart)),
+    draft: Schema.optionalKey(PullRequestReviewGuide),
   }),
   Schema.TaggedStruct("Failed", {
     headSha: TrimmedNonEmptyString,
     failedAt: IsoDateTime,
     detail: TrimmedNonEmptyString,
+    draft: Schema.optionalKey(PullRequestReviewGuide),
   }),
 ]);
 export type PullRequestReviewGuideRun = typeof PullRequestReviewGuideRun.Type;

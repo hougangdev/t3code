@@ -8,16 +8,19 @@ export const IMPORTANCE_STYLES = {
     label: msg("Read closely"),
     variant: "error",
     treeColor: "var(--destructive-foreground)",
+    barColor: "bg-destructive",
   },
   read: {
     label: msg({ context: "files in a review worth reading" })`Read`,
     variant: "warning",
     treeColor: "var(--warning-foreground)",
+    barColor: "bg-warning",
   },
   skim: {
     label: msg({ context: "files in a review that need only a quick look" })`Skim`,
     variant: "secondary",
     treeColor: "var(--muted-foreground)",
+    barColor: "bg-muted",
   },
 } as const satisfies Record<FileImportance, unknown>;
 

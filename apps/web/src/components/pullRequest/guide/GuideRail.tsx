@@ -4,12 +4,15 @@ import type {
 } from "@t3tools/contracts/pullRequestReviewGuide";
 import { highestFileScore } from "@t3tools/client-runtime/review-guide-files";
 import { guideViews, type GuideView } from "@t3tools/client-runtime/review-guide-map";
-import { stopFilePaths, stopSubline } from "@t3tools/client-runtime/review-guide-tour";
+import {
+  reviewedPaths,
+  stopFilePaths,
+  stopSubline,
+} from "@t3tools/client-runtime/review-guide-tour";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ArrowRightIcon,
   CheckIcon,
-  EyeIcon,
   FileIcon,
   LayersIcon,
   LayoutListIcon,
@@ -23,7 +26,6 @@ import { cn } from "~/lib/utils";
 import { Badge } from "../../ui/badge";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../../ui/preview-card";
 import { ToggleGroup, ToggleGroupItem } from "../../ui/toggle-group";
-import { ATTENTION_LABELS } from "./attentionLabels";
 import { GuideFileList } from "./GuideFileList";
 import { GuideFileScore } from "./GuideFileScore";
 import { GuideProse } from "./GuideProse";
@@ -56,7 +58,7 @@ export function GuideRail({
   isFileViewed: (path: string) => boolean;
   collapseButton: ReactNode;
   onSelect: (view: GuideView) => void;
-  onSelectFile: (stopIndex: number, path: string) => void;
+  onSelectFile: (stopIndex: number | null, path: string) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -91,11 +93,11 @@ export function GuideRail({
       </div>
       {tab === "files" ? (
         <GuideFileList
-          paths={[...firstStop.keys()]}
+          paths={reviewedPaths(guide)}
           reviews={guide.fileReviews}
           layerOf={(path) => firstStop.get(path) ?? null}
           isFileViewed={isFileViewed}
-          onSelectFile={(path) => onSelectFile(firstStop.get(path) ?? 0, path)}
+          onSelectFile={(path) => onSelectFile(firstStop.get(path) ?? null, path)}
         />
       ) : (
         <>
@@ -205,11 +207,6 @@ function RailLayer({
                 {stopSubline(stop, messages)}
               </span>
             </Badge>
-            {stop.attention !== null ? (
-              <Badge variant="warning">
-                <T>Look closely</T>
-              </Badge>
-            ) : null}
             {score > 0 ? <GuideFileScore score={score} /> : null}
           </span>
         </span>
@@ -229,17 +226,6 @@ function RailLayer({
             <div className="text-sm text-muted-foreground">
               <GuideProse text={stop.summary} />
             </div>
-          )}
-          {stop.attention === null ? null : (
-            <p className="flex gap-2 text-xs text-muted-foreground">
-              <EyeIcon aria-hidden className="size-3.5 h-lh shrink-0 text-warning" />
-              <span>
-                <span className="font-medium text-foreground">
-                  {messages(ATTENTION_LABELS[stop.attention.kind])}
-                </span>{" "}
-                <GuideProse text={stop.attention.note} plain />
-              </span>
-            </p>
           )}
           <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2 text-xs text-muted-foreground">
             <div className="flex gap-2">

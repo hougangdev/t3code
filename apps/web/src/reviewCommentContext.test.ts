@@ -470,7 +470,6 @@ describe("review comment context parsing", () => {
         index: 0,
         title: "Math handling",
         summary: "Guide summary with $x^2$",
-        attention: null,
         excerpts: [],
       },
       question: "Explain this",

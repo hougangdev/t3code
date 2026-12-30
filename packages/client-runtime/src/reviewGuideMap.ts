@@ -15,7 +15,9 @@ export type GuideView = "overview" | "blast-radius" | "architecture" | number;
 
 export function guideViews(guide: PullRequestReviewGuide): ReadonlyArray<GuideView> {
   return [
-    ...(guide.overview === undefined ? [] : (["overview"] as const)),
+    ...(guide.overview === undefined && guide.fileReviews === undefined
+      ? []
+      : (["overview"] as const)),
     ...(guide.blastRadius === undefined ? [] : (["blast-radius"] as const)),
     ...(guide.architecture === undefined ? [] : (["architecture"] as const)),
     ...guide.stops.keys(),

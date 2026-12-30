@@ -556,6 +556,20 @@ export function createModelSelection(
   return selections.length > 0 ? { ...base, options: selections } : base;
 }
 
+export function withLowEffort(selection: ModelSelection): ModelSelection {
+  return selection.options === undefined
+    ? selection
+    : createModelSelection(
+        selection.instanceId,
+        selection.model,
+        selection.options.map((option) =>
+          option.id === "effort" || option.id === "reasoningEffort"
+            ? { id: option.id, value: "low" }
+            : option,
+        ),
+      );
+}
+
 // A queued turn keeps its other explicit choices even if the catalog changed while offline.
 export function normalizeQueuedCodexEffort(
   selection: ModelSelection,

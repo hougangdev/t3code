@@ -20,6 +20,7 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { ScopedSwitch } from "./ScopedSwitch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useTextGenerationTargets } from "../../textGenerators";
@@ -463,6 +464,23 @@ export function SourceControlWritingSettingsSection() {
                   />
                 </div>
               )
+            }
+          />
+
+          <SettingsRow
+            serverScoped
+            settingKeys={["reviewGuideClaimChecksEnabled"]}
+            {...setting("review-guide-claim-checks")}
+            description={gt`More agents check the finished review against the code and correct what it got wrong. Uses about two to three times as much of your plan, and a review takes longer to settle.`}
+            control={
+              <ScopedSwitch
+                settingKeys={["reviewGuideClaimChecksEnabled"]}
+                checked={settings.reviewGuideClaimChecksEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ reviewGuideClaimChecksEnabled: Boolean(checked) })
+                }
+                aria-label={gt`Check Lighthouse claims`}
+              />
             }
           />
 

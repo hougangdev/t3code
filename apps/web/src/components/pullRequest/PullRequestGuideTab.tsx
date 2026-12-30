@@ -97,8 +97,12 @@ export function PullRequestGuideTab({
           onRemove: (commentId) => removeComment(reviewKey, commentId),
           onAskAgent: onAskAboutLines,
         };
-  const { guide, stale, failure } = reviewGuideState(data);
+  const { guide: saved, draft, stale, failure } = reviewGuideState(data);
+  const guide = saved ?? (draft === null ? null : { overview: "", ...draft });
   const finishedParts = data?.run?._tag === "Running" ? (data.run.finishedParts ?? []) : [];
+  const checking = finishedParts.length === PullRequestReviewGuidePart.literals.length;
+  const unfinishedSections = draft?.incomplete?.sections ?? [];
+  const staleWarning = gt`This review is from before the latest push, so its line numbers may be off.`;
   const tourShown = active && guide !== null;
   const reportTourShown = useEffectEvent(() => onTourShown?.());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the parent once the loaded guide tour is on screen, which data arrival can cause
@@ -159,7 +163,7 @@ export function PullRequestGuideTab({
           )}
         </p>
         {running ? (
-          <RunProgress finishedParts={finishedParts} />
+          <RunProgress finishedParts={finishedParts} unfinishedSections={unfinishedSections} />
         ) : (
           writeButton(failure === null ? gt`Run Lighthouse` : gt`Try again`, "sm")
         )}
@@ -175,8 +179,22 @@ export function PullRequestGuideTab({
         <AlertDescription>
           {running ? (
             <>
-              <p>{gt`Lighthouse is reading the latest change. You will be told when it is ready.`}</p>
-              <RunProgress finishedParts={finishedParts} />
+              <p>
+                {saved === null
+                  ? checking
+                    ? gt`Every part is written. Lighthouse is checking what it says against the code, so some details may still change.`
+                    : gt`You can start with the parts that are done. The rest appear here as each agent finishes.`
+                  : checking
+                    ? gt`The new review is written. Lighthouse is checking what it says against the code, then it replaces this one.`
+                    : gt`Lighthouse is reading the latest change. You will be told when it is ready.`}
+              </p>
+              {saved === null && stale ? <p>{staleWarning}</p> : null}
+              {checking ? null : (
+                <RunProgress
+                  finishedParts={finishedParts}
+                  unfinishedSections={unfinishedSections}
+                />
+              )}
             </>
           ) : (
             <>
@@ -188,10 +206,13 @@ export function PullRequestGuideTab({
                       <Link {...guideSettings}>Settings → Source control & issues</Link>.
                     </T>
                   </p>
+                  {saved === null ? (
+                    <p>{gt`You can still read the parts that were done.`}</p>
+                  ) : null}
                   <FailureDetails detail={failure} />
                 </>
               ) : stale ? (
-                <p>{gt`This review is from before the latest push, so its line numbers may be off.`}</p>
+                <p>{staleWarning}</p>
               ) : null}
               {guide.incomplete === undefined ? null : (
                 <IncompleteDetails incomplete={guide.incomplete} />
@@ -230,7 +251,6 @@ export function PullRequestGuideTab({
                     index,
                     title: stop.title,
                     summary: stop.summary,
-                    attention: stop.attention?.note ?? null,
                     excerpts: lines === undefined ? stop.excerpts : [lines],
                   },
                   question,
@@ -240,16 +260,13 @@ export function PullRequestGuideTab({
         onAskAboutCard={
           onAskAboutGuide === null
             ? null
-            : (card, links) =>
+            : ({ name, summary, citations }) =>
                 onAskAboutGuide(
                   {
                     index: null,
-                    title: card.name,
-                    summary: card.summary,
-                    attention: null,
-                    excerpts: links.flatMap(({ citation }) =>
-                      citation == null ? [] : [{ ...citation, side: "new" as const }],
-                    ),
+                    title: name,
+                    summary,
+                    excerpts: citations.map((citation) => ({ ...citation, side: "new" as const })),
                   },
                   "",
                 )
@@ -262,7 +279,7 @@ export function PullRequestGuideTab({
 }
 
 const PART_LABELS = {
-  layers: msg("Layers"),
+  layers: msg({ context: "ordered groups of files in a review" })`Layers`,
   "file-reviews": msg("Files to read first"),
   "blast-radius": GUIDE_VIEW_LABELS["blast-radius"].label,
   architecture: GUIDE_VIEW_LABELS.architecture.label,
@@ -270,8 +287,10 @@ const PART_LABELS = {
 
 function RunProgress({
   finishedParts,
+  unfinishedSections,
 }: {
   finishedParts: ReadonlyArray<PullRequestReviewGuidePart>;
+  unfinishedSections: PullRequestReviewGuideIncomplete["sections"];
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -284,7 +303,12 @@ function RunProgress({
         const finished = finishedParts.includes(part);
         return (
           <li key={part} className={cn("flex items-center gap-1.5", finished && "text-foreground")}>
-            {finished ? (
+            {finished && unfinishedSections.includes(part) ? (
+              <TriangleAlertIcon
+                aria-label={gt`Not finished`}
+                className="size-3.5 text-warning-foreground"
+              />
+            ) : finished ? (
               <CheckIcon aria-label={gt`Done`} className="size-3.5 text-success-foreground" />
             ) : (
               <Spinner className="size-3.5" />

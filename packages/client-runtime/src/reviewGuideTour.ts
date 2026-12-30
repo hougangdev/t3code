@@ -5,6 +5,7 @@ import type {
   PullRequestReviewThread,
 } from "@t3tools/contracts/pullRequest";
 import type {
+  PullRequestReviewGuide,
   PullRequestReviewGuideExcerpt,
   PullRequestReviewGuideResult,
   PullRequestReviewGuideStop,
@@ -13,17 +14,21 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-/** The saved guide, whether one is being written, and whether it predates the current head. */
 export function reviewGuideState(data: PullRequestReviewGuideResult | null) {
   const guide = data?.guide ?? null;
+  const failed =
+    data?.run?._tag === "Failed" && data.run.headSha === data.currentHeadSha ? data.run : null;
+  const draft = (data?.run?._tag === "Running" ? data.run : failed)?.draft ?? null;
+  const draftWithStops = draft === null || draft.stops.length === 0 ? null : draft;
+  const shown = guide ?? draft;
   return {
     guide,
+    draft,
+    guideWithStops: guide ?? draftWithStops,
+    showsDraftStops: guide === null && draftWithStops !== null,
     running: data?.run?._tag === "Running",
-    stale: guide !== null && data?.currentHeadSha != null && guide.headSha !== data.currentHeadSha,
-    failure:
-      data?.run?._tag === "Failed" && data.run.headSha === data.currentHeadSha
-        ? data.run.detail
-        : null,
+    stale: shown !== null && data?.currentHeadSha != null && shown.headSha !== data.currentHeadSha,
+    failure: failed?.detail ?? null,
   };
 }
 
@@ -126,6 +131,15 @@ export function stopFilePaths(stop: PullRequestReviewGuideStop): ReadonlyArray<s
       ...stop.files.map((file) => file.path),
     ]),
   ];
+}
+
+export function reviewedPaths({
+  stops,
+  fileReviews = [],
+}: PullRequestReviewGuide): ReadonlyArray<string> {
+  return stops.length === 0
+    ? fileReviews.map(({ path }) => path)
+    : [...new Set(stops.flatMap(stopFilePaths))];
 }
 
 export function stopSubline(stop: PullRequestReviewGuideStop, resolve: M = mSource): string {

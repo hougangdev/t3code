@@ -13,6 +13,7 @@ import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
+  buildReviewGuideCheckPrompt,
   buildReviewGuidePrompt,
   buildThreadTitlePrompt,
 } from "./textGenerationPrompts.ts";
@@ -238,13 +239,18 @@ export function fromRunner(
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
-    return yield* run({
+    const request = {
       operation: "generateReviewGuide",
       cwd: input.cwd,
       modelSelection: input.modelSelection,
       investigate: { timeoutMs: INVESTIGATION_TIMEOUT_MS, projectCwd: input.projectCwd },
-      ...buildReviewGuidePrompt(input),
-    });
+    } as const;
+    return input.claimsToCheck === undefined
+      ? yield* run({ ...request, ...buildReviewGuidePrompt(input) })
+      : yield* run({
+          ...request,
+          ...buildReviewGuideCheckPrompt(input.baseCommit, input.claimsToCheck),
+        });
   });
 
   return {

@@ -5,6 +5,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   PullRequestReviewGuide,
   PullRequestReviewGuideBlastRadius,
+  PullRequestReviewGuideChangeStatus,
   PullRequestReviewGuideCitation,
   PullRequestReviewGuideFileReview,
   PullRequestReviewGuidePart,
@@ -95,8 +96,18 @@ export interface ReviewGuideStackLayer {
   readonly state: "open" | "closed" | "merged";
 }
 
+export type ReviewGuideClaims = Readonly<Record<string, unknown>>;
+
+export interface ReviewGuideClaimVerdict {
+  readonly id: string;
+  readonly verdict: "true" | "wrong" | "misleading";
+  readonly correction: string | null;
+  readonly status: PullRequestReviewGuideChangeStatus | null;
+}
+
 export interface ReviewGuideGenerationInput {
   part: PullRequestReviewGuidePart;
+  claimsToCheck?: ReviewGuideClaims | undefined;
   /** A scratch checkout of the pull request's head. */
   cwd: string;
   /** The project folder the checkout was made from; the user's own relative paths resolve here. */
@@ -115,11 +126,19 @@ export interface ReviewGuideGenerationInput {
 
 export interface ReviewGuideGenerationResult extends Omit<
   PullRequestReviewGuide,
-  "headSha" | "generatedAt" | "modelSelection" | "blastRadius" | "fileReviews" | "incomplete"
+  | "headSha"
+  | "generatedAt"
+  | "modelSelection"
+  | "stops"
+  | "blastRadius"
+  | "fileReviews"
+  | "incomplete"
 > {
+  readonly stops: ReadonlyArray<Omit<PullRequestReviewGuide["stops"][number], "attention">>;
   readonly fileReviews?: ReadonlyArray<
     PullRequestReviewGuideFileReview & { readonly callers: ReadonlyArray<string> }
   >;
+  readonly checkedClaims?: ReadonlyArray<ReviewGuideClaimVerdict>;
   readonly blastRadius?: {
     readonly nodes: PullRequestReviewGuideBlastRadius["nodes"];
     readonly links: ReadonlyArray<

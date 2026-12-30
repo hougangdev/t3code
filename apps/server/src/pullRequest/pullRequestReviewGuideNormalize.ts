@@ -11,7 +11,7 @@ import {
   type PullRequestReviewGuideStop,
 } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { ReviewGuideGenerationResult } from "@t3tools/provider-core/server/textGeneration";
-import { classifyChangedFile } from "@t3tools/shared/changedFileKind";
+import { classifyChangedFile, isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 
 const MAX_EXCERPT_LINES = 90;
@@ -177,7 +177,7 @@ function isPlaceholder(text: string): boolean {
   return letters < 2 || PLACEHOLDER_WORD.test(text.trim());
 }
 
-function uniqueById<Item extends { readonly id: string; readonly name: string }>(
+export function uniqueById<Item extends { readonly id: string; readonly name: string }>(
   items: ReadonlyArray<Item>,
 ): Array<Item> {
   const seen = new Set<string>();
@@ -188,7 +188,7 @@ function uniqueById<Item extends { readonly id: string; readonly name: string }>
   });
 }
 
-function linksBetween<Link extends { readonly from: string; readonly to: string }>(
+export function linksBetween<Link extends { readonly from: string; readonly to: string }>(
   links: ReadonlyArray<Link>,
   items: ReadonlyArray<{ readonly id: string }>,
 ): Array<Link> {
@@ -258,7 +258,7 @@ type CitedFiles = ReadonlyMap<string, ReadonlyArray<string>>;
 
 type GeneratedBlastRadius = NonNullable<ReviewGuideGenerationResult["blastRadius"]>;
 
-export function citedPaths(guide: ReviewGuideGenerationResult): ReadonlyArray<string> {
+export function citedPaths(guide: Partial<ReviewGuideGenerationResult>): ReadonlyArray<string> {
   return [
     ...new Set(
       (guide.blastRadius?.links ?? []).flatMap(({ citation }) =>
@@ -313,11 +313,6 @@ function normalizeBlastRadius(
   };
 }
 
-const isTestOrMock = (path: string) => {
-  const kind = classifyChangedFile(path);
-  return kind === "tests" || kind === "mocks";
-};
-
 type GeneratedFileReview = NonNullable<ReviewGuideGenerationResult["fileReviews"]>[number];
 
 function lineCount(ranges: ReadonlyArray<LineRange> = []): number {
@@ -350,7 +345,7 @@ function normalizeFileReviews(
     );
     const callers = new Set(
       review?.callers.filter(
-        (caller) => caller !== path && isInRepository(caller) && !isTestOrMock(caller),
+        (caller) => caller !== path && isInRepository(caller) && !isTestChangedFile(caller),
       ),
     ).size;
     if (callers >= MANY_CALLERS) {
@@ -413,13 +408,13 @@ function hasUnfinishedText({ title, summary, why }: ReviewGuideGenerationResult[
 }
 
 function findIncomplete(
-  generated: ReviewGuideGenerationResult,
+  generated: Partial<ReviewGuideGenerationResult>,
   { architecture, blastRadius }: NormalizedReviewGuide,
   change: ReviewGuideChange,
   unplacedFiles: number,
 ): PullRequestReviewGuideIncomplete | null {
   if (change.files.length === 0) return null;
-  const { overview, stops, fileReviews } = generated;
+  const { overview, stops = [], fileReviews } = generated;
   const large = isLargeChange(change);
   const unfinished: Record<PullRequestReviewGuideSection, boolean> = {
     overview: overview !== undefined && isPlaceholder(overview),
@@ -440,19 +435,23 @@ function findIncomplete(
     : { sections, unplacedFiles: manyUnplaced ? unplacedFiles : 0 };
 }
 
-export function unfinishedIn(
+export function incompleteIn(
+  parts: ReadonlyArray<PullRequestReviewGuidePart>,
+  incomplete: PullRequestReviewGuideIncomplete | undefined,
+): PullRequestReviewGuideIncomplete | null {
+  if (incomplete === undefined) return null;
+  const sections = incomplete.sections.filter((section) =>
+    parts.includes(section === "overview" ? "layers" : section),
+  );
+  const unplacedFiles = parts.includes("layers") ? incomplete.unplacedFiles : 0;
+  return sections.length === 0 && unplacedFiles === 0 ? null : { sections, unplacedFiles };
+}
+
+export const unfinishedIn = (
   part: PullRequestReviewGuidePart,
   answer: Partial<ReviewGuideGenerationResult>,
   change: ReviewGuideChange,
-): PullRequestReviewGuideIncomplete | null {
-  const { incomplete } = normalizeReviewGuide({ stops: [], ...answer }, change);
-  if (incomplete === undefined) return null;
-  const sections = incomplete.sections.filter(
-    (section) => section === part || (part === "layers" && section === "overview"),
-  );
-  const unplacedFiles = part === "layers" ? incomplete.unplacedFiles : 0;
-  return sections.length === 0 && unplacedFiles === 0 ? null : { sections, unplacedFiles };
-}
+) => incompleteIn([part], normalizeReviewGuide(answer, change).incomplete);
 
 export function moreCompleteAnswer(
   part: PullRequestReviewGuidePart,
@@ -499,7 +498,7 @@ function filesPlacedByStops(
 }
 
 export function normalizeReviewGuide(
-  guide: ReviewGuideGenerationResult,
+  guide: Partial<ReviewGuideGenerationResult>,
   change: ReviewGuideChange,
   citedFiles: CitedFiles = new Map(),
   isInRepository: PathCheck = nonEmpty,
@@ -507,12 +506,13 @@ export function normalizeReviewGuide(
   const changed = new Set(change.files);
   const inChange = (path: string) => changed.has(path);
 
-  const filesPlacedBy = filesPlacedByStops(guide.stops, change);
+  const generatedStops = guide.stops ?? [];
+  const filesPlacedBy = filesPlacedByStops(generatedStops, change);
   const keptNumbers = new Map<number, number>();
-  guide.stops.forEach((stop, index) => {
+  generatedStops.forEach((stop, index) => {
     if (nonEmpty(stop.title)) keptNumbers.set(index + 1, keptNumbers.size + 1);
   });
-  const shaped: Array<PullRequestReviewGuideStop> = guide.stops
+  const shaped: Array<PullRequestReviewGuideStop> = generatedStops
     .filter((stop) => nonEmpty(stop.title))
     .map(({ why, buildsOn, ...stop }, index) => {
       const excerpts = mergeExcerpts(
@@ -522,7 +522,7 @@ export function normalizeReviewGuide(
       );
       return {
         ...stop,
-        attention: stop.attention !== null && nonEmpty(stop.attention.note) ? stop.attention : null,
+        attention: null,
         excerpts,
         files: stop.files
           .flatMap(filesPlacedBy)
@@ -561,7 +561,7 @@ export function normalizeReviewGuide(
     return { ...stop, files: [...files.values()] };
   });
   const unplaced = change.files.filter((path) => !placed.has(path));
-  if (unplaced.length > 0) {
+  if (guide.stops !== undefined && unplaced.length > 0) {
     stops.push({
       title: "Other files",
       summary: "Changed files the tour does not otherwise cover.",

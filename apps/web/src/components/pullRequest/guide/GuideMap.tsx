@@ -10,8 +10,8 @@ import type {
   GuideMapLayout,
   GuideMapLink,
 } from "@t3tools/client-runtime/review-guide-map";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { ArrowRightIcon, MessageCircleQuestionIcon, XIcon } from "lucide-react";
+import { msg, T, useGT, useMessages } from "gt-react";
+import { ArrowRightIcon, XIcon } from "lucide-react";
 import { Fragment, useId, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -19,6 +19,7 @@ import { cn } from "~/lib/utils";
 import { FileReadResult } from "../../chat/FileReadResult";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
+import { AskAgentButton, OpenLayerButton } from "./GuideButtons";
 import { GuideCanvas } from "./GuideCanvas";
 import type { CanvasInsets } from "./GuideCanvas.logic";
 import { GuideFileScore } from "./GuideFileScore";
@@ -69,11 +70,17 @@ const STACK_OFFSETS = [12, 6];
 const touchesCard = (link: GuideMapLink, cardId: string | null) =>
   link.from === cardId || link.to === cardId;
 
+export interface GuideCardQuestion {
+  readonly name: string;
+  readonly summary: string;
+  readonly citations: ReadonlyArray<PullRequestReviewGuideCitation>;
+}
+
 export interface GuideMapActions {
   scoreFor: (card: GuideMapCard) => number;
   stopIndexFor: (card: GuideMapCard) => number | null;
   onOpenStop: (stopIndex: number) => void;
-  onAsk: ((card: GuideMapCard, links: ReadonlyArray<GuideMapLink>) => void) | null;
+  onAsk: ((card: GuideCardQuestion) => void) | null;
 }
 
 export function GuideMap({
@@ -109,8 +116,8 @@ export function GuideMap({
   const [pickedId, setPickedId] = useState<string | null>(null);
   const cards = map.groups.flatMap((group) => group.cards);
   const picked = cards.find((card) => card.id === pickedId) ?? null;
-  const linksOf = (card: GuideMapCard) => map.links.filter((link) => touchesCard(link, card.id));
-  const pickedLinks = picked === null ? [] : linksOf(picked);
+  const linksOf = (cardId: string) => map.links.filter((link) => touchesCard(link, cardId));
+  const pickedLinks = picked === null ? [] : linksOf(picked.id);
   const connected = new Set([picked?.id, ...pickedLinks.flatMap((link) => [link.from, link.to])]);
   const dimmed = (shown: boolean) => picked !== null && !shown && "opacity-30";
   const firstChanged = cards.find((card) => card.status !== "unchanged");
@@ -147,7 +154,16 @@ export function GuideMap({
                 reveal(layout.cards.get(cardId)!);
               }}
               onClose={() => setPickedId(null)}
-              onAsk={onAsk === null ? null : () => onAsk(picked, pickedLinks)}
+              onAsk={
+                onAsk === null
+                  ? null
+                  : () =>
+                      onAsk({
+                        name: picked.name,
+                        summary: picked.summary,
+                        citations: pickedLinks.flatMap(({ citation }) => citation ?? []),
+                      })
+              }
             />
           )}
         </>
@@ -238,7 +254,7 @@ export function GuideMap({
                   )}
                   style={placed(box)}
                 >
-                  {renderCard(card, linksOf(card))}
+                  {renderCard(card, linksOf(card.id))}
                 </button>
               </Fragment>
             );
@@ -379,7 +395,7 @@ function GuideMapDetails({
                 <p dir="auto">{link.label}</p>
                 {link.citation === null ? (
                   <p>
-                    <T>Inferred by the agent. It cited no line for this.</T>
+                    <T>Not confirmed. Lighthouse cited no code for this.</T>
                   </p>
                 ) : link.citation === undefined ? null : (
                   <GuideCitation citation={link.citation} />
@@ -391,19 +407,9 @@ function GuideMapDetails({
         {stopIndex !== null || onAsk !== null ? (
           <div className="flex flex-wrap items-center gap-2">
             {stopIndex === null ? null : (
-              <Button size="xs" variant="outline" onClick={() => onOpenStop(stopIndex)}>
-                <ArrowRightIcon aria-hidden />
-                <T>
-                  Open in layer <Var>{stopIndex + 1}</Var>
-                </T>
-              </Button>
+              <OpenLayerButton stopIndex={stopIndex} onClick={() => onOpenStop(stopIndex)} />
             )}
-            {onAsk === null ? null : (
-              <Button size="xs" variant="ghost-muted" onClick={onAsk}>
-                <MessageCircleQuestionIcon aria-hidden />
-                <T>Ask an agent</T>
-              </Button>
-            )}
+            {onAsk === null ? null : <AskAgentButton onClick={onAsk} />}
           </div>
         ) : null}
       </div>

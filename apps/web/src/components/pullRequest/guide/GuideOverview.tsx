@@ -2,8 +2,10 @@ import type {
   PullRequestReviewGuide,
   PullRequestReviewGuideStop,
 } from "@t3tools/contracts/pullRequestReviewGuide";
-import type { GuideView } from "@t3tools/client-runtime/review-guide-map";
-import { T, useGT, useMessages } from "gt-react";
+import { rankedFileGroups, scoreImportance } from "@t3tools/client-runtime/review-guide-files";
+import { firstStopShowing, type GuideView } from "@t3tools/client-runtime/review-guide-map";
+import { reviewedPaths } from "@t3tools/client-runtime/review-guide-tour";
+import { T, useGT } from "gt-react";
 import {
   ChevronDownIcon,
   EyeIcon,
@@ -16,13 +18,12 @@ import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
-import { Button } from "../../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { PullRequestDiffStat } from "../pullRequestPresentation";
+import { IMPORTANCE_STYLES } from "./GuideFileScore";
 import { GuideProse } from "./GuideProse";
 import { GuideReadFirst } from "./GuideReadFirst";
-import { ATTENTION_LABELS } from "./attentionLabels";
 
 export interface GuideChangeSize {
   readonly additions: number;
@@ -44,16 +45,18 @@ export function GuideOverview({
   seen: ReadonlySet<number>;
   isFileViewed: (path: string) => boolean;
   onOpenView: (view: GuideView) => void;
-  onOpenFile: (stopIndex: number, path: string, line: number | null) => void;
+  onOpenFile: (stopIndex: number | null, path: string, line: number | null) => void;
   onAsk: ((stop: number, question: string) => void) | null;
 }) {
   const gt = useGT();
-  const resolve = useMessages();
-  const { stops } = guide;
+  const { stops, fileReviews } = guide;
   const { additions, deletions, changedFiles } = changes;
-  const stopsWithAttention = stops.flatMap((stop, index) =>
-    stop.attention === null ? [] : [{ index, title: stop.title, attention: stop.attention }],
+  const overview = (guide.overview ?? "").trim();
+  const groups = rankedFileGroups(reviewedPaths(guide), fileReviews);
+  const readFirst = groups.flatMap(({ kind, files }) =>
+    kind === "close" || kind === "read" ? files : [],
   );
+  const viewed = readFirst.filter(({ path }) => isFileViewed(path)).length;
   const questions = stops.flatMap((stop, index) =>
     stop.questions.map((question) => ({ index, question })),
   );
@@ -81,32 +84,34 @@ export function GuideOverview({
     <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
       <article className="mx-auto flex max-w-[60rem] flex-col gap-6 p-4 @min-[56rem]/guide:p-6">
         <div className="grid gap-3 @min-[36rem]/guide:grid-cols-3">
-          <OverviewStat
-            Icon={LayersIcon}
-            label={gt({ context: "ordered groups of files in a review" })`Layers`}
-            value={stops.length}
-            detail={gt`${{ reviewed: seen.size }} read`}
-          >
-            {stops.map((stop, index) => (
-              // oxlint-disable-next-line react/no-array-index-key -- layers keep their order for the life of a guide
-              <Tooltip key={index}>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={gt`Open layer ${{ number: index + 1 }}`}
-                      onClick={() => onOpenView(index)}
-                      className={cn(
-                        "h-1.5 flex-1 rounded-full outline-none hover:opacity-70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                        seen.has(index) ? "bg-success" : "bg-info",
-                      )}
-                    />
-                  }
-                />
-                <TooltipPopup>{stop.title}</TooltipPopup>
-              </Tooltip>
-            ))}
-          </OverviewStat>
+          {stops.length === 0 ? null : (
+            <OverviewStat
+              Icon={LayersIcon}
+              label={gt({ context: "ordered groups of files in a review" })`Layers`}
+              value={stops.length}
+              detail={gt`${{ reviewed: seen.size }} read`}
+            >
+              {stops.map((stop, index) => (
+                // oxlint-disable-next-line react/no-array-index-key -- layers keep their order for the life of a guide
+                <Tooltip key={index}>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt`Open layer ${{ number: index + 1 }}`}
+                        onClick={() => onOpenView(index)}
+                        className={cn(
+                          "h-1.5 flex-1 rounded-full outline-none hover:opacity-70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                          seen.has(index) ? "bg-success" : "bg-info",
+                        )}
+                      />
+                    }
+                  />
+                  <TooltipPopup>{stop.title}</TooltipPopup>
+                </Tooltip>
+              ))}
+            </OverviewStat>
+          )}
           <OverviewStat
             Icon={FileIcon}
             label={gt`Files changed`}
@@ -128,87 +133,63 @@ export function GuideOverview({
               />
             ) : null}
           </OverviewStat>
-          <OverviewStat
-            Icon={EyeIcon}
-            label={gt`Look closely`}
-            value={stopsWithAttention.length}
-            detail={
-              stopsWithAttention.length === 0
-                ? gt`Nothing flagged`
-                : gt`of ${{ total: stops.length }} layers`
-            }
-          >
-            {stops.map((stop, index) => (
-              <span
-                // oxlint-disable-next-line react/no-array-index-key -- layers keep their order for the life of a guide
-                key={index}
-                aria-hidden
-                className={cn(
-                  "h-1.5 flex-1 rounded-full",
-                  stop.attention === null ? "bg-muted" : "bg-warning",
-                )}
-              />
-            ))}
-          </OverviewStat>
+          {fileReviews === undefined ? null : (
+            <OverviewStat
+              Icon={EyeIcon}
+              label={gt`Read first`}
+              value={readFirst.length}
+              detail={gt`${{ viewed }} viewed`}
+            >
+              {readFirst.map(({ path, score }) => (
+                <span
+                  key={path}
+                  aria-hidden
+                  className={cn(
+                    "h-1.5 flex-1 rounded-full",
+                    isFileViewed(path)
+                      ? "bg-success"
+                      : IMPORTANCE_STYLES[scoreImportance(score ?? 0)].barColor,
+                  )}
+                />
+              ))}
+            </OverviewStat>
+          )}
         </div>
 
-        <div className="rounded-lg border border-border/60">
-          <Collapsible defaultOpen>
-            <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-foreground outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
-              <T>What changed</T>
-              <ChevronDownIcon
-                aria-hidden
-                className="size-3.5 text-muted-foreground group-data-panel-open:rotate-180"
-              />
-            </CollapsibleTrigger>
-            <CollapsiblePanel>
-              <div className="border-t border-border/60 p-3 text-sm text-muted-foreground">
-                <GuideProse text={guide.overview ?? ""} />
-              </div>
-            </CollapsiblePanel>
-          </Collapsible>
-        </div>
-
-        <GuideReadFirst
-          guide={guide}
-          isFileViewed={isFileViewed}
-          onOpenFile={onOpenFile}
-          onAsk={onAsk}
-        />
-
-        {stopsWithAttention.length > 0 ? (
-          <section className="flex flex-col gap-1.5">
-            <h3 className="text-xs font-medium text-muted-foreground">
-              <T>Look closely</T>
-            </h3>
-            {stopsWithAttention.map(({ index, title, attention }) => (
-              <div
-                key={index}
-                className="flex items-start gap-3 rounded-lg border border-border/60 border-s-2 border-s-warning px-3 py-2.5 text-sm"
-              >
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="font-medium">{resolve(ATTENTION_LABELS[attention.kind])}</span>
-                  <div className="text-muted-foreground">
-                    <GuideProse text={attention.note} />
-                  </div>
-                  <span dir="auto" className="text-xs text-muted-foreground">
-                    {gt`Layer ${{ number: index + 1 }}: ${{ title }}`}
-                  </span>
+        {overview === "" ? null : (
+          <div className="rounded-lg border border-border/60">
+            <Collapsible defaultOpen>
+              <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-foreground outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+                <T>What changed</T>
+                <ChevronDownIcon
+                  aria-hidden
+                  className="size-3.5 text-muted-foreground group-data-panel-open:rotate-180"
+                />
+              </CollapsibleTrigger>
+              <CollapsiblePanel>
+                <div className="border-t border-border/60 p-3 text-sm text-muted-foreground">
+                  <GuideProse text={overview} />
                 </div>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  aria-label={gt`View layer ${{ number: index + 1 }}`}
-                  onClick={() => onOpenView(index)}
-                >
-                  <T>View layer</T>
-                </Button>
-              </div>
-            ))}
-          </section>
-        ) : null}
+              </CollapsiblePanel>
+            </Collapsible>
+          </div>
+        )}
 
-        <OverviewSection title={gt`Reading order`}>{stops.map(renderStop)}</OverviewSection>
+        {fileReviews === undefined ? null : (
+          <GuideReadFirst
+            key={guide.generatedAt}
+            readFirst={readFirst}
+            groups={groups}
+            layerOf={(path) => firstStopShowing(stops, [path])}
+            isFileViewed={isFileViewed}
+            onOpenFile={onOpenFile}
+            onAsk={onAsk}
+          />
+        )}
+
+        {stops.length === 0 ? null : (
+          <OverviewSection title={gt`Reading order`}>{stops.map(renderStop)}</OverviewSection>
+        )}
 
         {questions.length > 0 ? (
           <OverviewSection title={gt`Questions to consider`}>

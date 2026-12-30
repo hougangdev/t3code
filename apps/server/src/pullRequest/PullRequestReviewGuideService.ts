@@ -32,6 +32,7 @@ import type {
   ReviewGuideStackLayer,
 } from "@t3tools/provider-core/server/textGeneration";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
+import { withLowEffort } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -48,8 +49,10 @@ import { PATCH_RENDER_PREFIX_ARGS } from "../vcs/GitVcsDriverCore.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
+import { claimsIn, splitClaims, withoutWrongClaims } from "./pullRequestReviewGuideClaims.ts";
 import {
   citedPaths,
+  incompleteIn,
   moreCompleteAnswer,
   normalizeReviewGuide,
   parseReviewGuideChange,
@@ -59,11 +62,17 @@ import {
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/;
 const MAX_CITED_FILE_BYTES = 2 * 1024 * 1024;
-const CONCURRENT_AGENTS = 8;
+const CONCURRENT_WRITING_AGENTS = 8;
+const CONCURRENT_CHECKING_AGENTS = 4;
 
-interface RunClaim {
-  readonly owns: Effect.Effect<boolean>;
-  readonly finishPart: (part: PullRequestReviewGuidePart) => Effect.Effect<void>;
+interface OwnedRun {
+  readonly isOwned: Effect.Effect<boolean>;
+  readonly startedAt: string;
+  readonly showsDrafts: boolean;
+  readonly showProgress: (
+    finishedParts: ReadonlyArray<PullRequestReviewGuidePart>,
+    draft: PullRequestReviewGuide | null,
+  ) => Effect.Effect<void>;
 }
 
 /** Follows first parents from `baseTip` past every commit in `revList`, the ones containing the head. */
@@ -115,7 +124,8 @@ const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
   const random = yield* SecureRandom.SecureRandom;
   const runs = yield* Ref.make<ReadonlyMap<string, PullRequestReviewGuideRun>>(new Map());
-  const agentSlots = yield* Semaphore.make(CONCURRENT_AGENTS);
+  const writingAgentSlots = yield* Semaphore.make(CONCURRENT_WRITING_AGENTS);
+  const checkingAgentSlots = yield* Semaphore.make(CONCURRENT_CHECKING_AGENTS);
   // Serialize claims and guide writes so a newer claim cannot steal ownership between checking and storing.
   const ownership = yield* Semaphore.make(1);
 
@@ -512,7 +522,7 @@ const make = Effect.gen(function* () {
     detail: PullRequestDetail,
     headSha: string,
     runId: string,
-    claim: RunClaim,
+    run: OwnedRun,
   ) {
     const [activity, settings, providers, stack] = yield* Effect.all(
       [
@@ -529,7 +539,7 @@ const make = Effect.gen(function* () {
       providers,
       input.projectId,
     );
-    const written = yield* checkoutHead(
+    const guide = yield* checkoutHead(
       workspaceRoot,
       locator,
       detail,
@@ -540,19 +550,22 @@ const make = Effect.gen(function* () {
     ).pipe(
       Effect.flatMap((checkout) =>
         Effect.gen(function* () {
-          const change = yield* readChange(checkout.path, checkout.baseCommit);
+          const [change, headFiles] = yield* Effect.all(
+            [readChange(checkout.path, checkout.baseCommit), listHeadFiles(checkout.path)],
+            { concurrency: "unbounded" },
+          );
+          const agentInput = {
+            ...reviewGuideInputFromPullRequest(detail, activity, checkout.baseCommit),
+            cwd: checkout.path,
+            projectCwd: workspaceRoot,
+            modelSelection,
+            projectId: input.projectId,
+            instructions: projectSettings.reviewGuideInstructions,
+            stack: checkout.stack,
+          };
           const generatePart = (part: PullRequestReviewGuidePart) =>
-            agentSlots.withPermits(1)(
-              textGeneration.generateReviewGuide({
-                ...reviewGuideInputFromPullRequest(detail, activity, checkout.baseCommit),
-                part,
-                cwd: checkout.path,
-                projectCwd: workspaceRoot,
-                modelSelection,
-                projectId: input.projectId,
-                instructions: projectSettings.reviewGuideInstructions,
-                stack: checkout.stack,
-              }),
+            writingAgentSlots.withPermits(1)(
+              textGeneration.generateReviewGuide({ ...agentInput, part }),
             );
           const orKeep = (
             part: PullRequestReviewGuidePart,
@@ -570,7 +583,7 @@ const make = Effect.gen(function* () {
               ? generatePart(part)
               : generatePart(part).pipe(orKeep(part, {}));
             const unfinished = unfinishedIn(part, first, change);
-            if (unfinished === null || !(yield* claim.owns)) return first;
+            if (unfinished === null || !(yield* run.isOwned)) return first;
             yield* Effect.logWarning("Part of a review guide is unfinished, generating it again", {
               key: keyString(key),
               part,
@@ -579,35 +592,83 @@ const make = Effect.gen(function* () {
             const second = yield* generatePart(part).pipe(orKeep(part, first));
             return moreCompleteAnswer(part, first, second, change);
           });
-          const answers = yield* Effect.forEach(
+          const checkClaims = Effect.fnUntraced(function* (
+            part: PullRequestReviewGuidePart,
+            answer: Partial<ReviewGuideGenerationResult>,
+            claims: ReturnType<typeof splitClaims>,
+          ) {
+            const verdicts = yield* Effect.forEach(
+              claims,
+              (claimsToCheck) =>
+                checkingAgentSlots
+                  .withPermits(1)(
+                    textGeneration.generateReviewGuide({
+                      ...agentInput,
+                      part,
+                      claimsToCheck,
+                      modelSelection: withLowEffort(modelSelection),
+                    }),
+                  )
+                  .pipe(orKeep(part, {})),
+              { concurrency: "unbounded" },
+            );
+            return withoutWrongClaims(
+              answer,
+              verdicts.flatMap(({ checkedClaims }) => checkedClaims ?? []),
+            );
+          });
+          const isInRepository = repositoryPathCheck(headFiles, change);
+          const citedFiles = new Map<string, ReadonlyArray<string>>();
+          const guideFrom = Effect.fnUntraced(function* (
+            generated: Partial<ReviewGuideGenerationResult>,
+          ) {
+            const unread = citedPaths(generated).filter((path) => !citedFiles.has(path));
+            for (const [path, lines] of yield* readCitedFiles(checkout.path, unread)) {
+              citedFiles.set(path, lines);
+            }
+            return {
+              headSha,
+              generatedAt: run.startedAt,
+              modelSelection,
+              ...normalizeReviewGuide(generated, change, citedFiles, isInRepository),
+            } satisfies PullRequestReviewGuide;
+          });
+          const oneAtATime = yield* Semaphore.make(1);
+          let generated: Partial<ReviewGuideGenerationResult> = {};
+          let finishedParts: ReadonlyArray<PullRequestReviewGuidePart> = [];
+          const draftGuide = Effect.gen(function* () {
+            const { incomplete, ...draft } = yield* guideFrom(generated);
+            const unfinished = incompleteIn(finishedParts, incomplete);
+            return unfinished === null ? draft : { ...draft, incomplete: unfinished };
+          });
+          const showAnswer = Effect.fn("PullRequestReviewGuideService.showAnswer")(function* (
+            part: PullRequestReviewGuidePart,
+            answer: Partial<ReviewGuideGenerationResult>,
+          ) {
+            generated = { ...generated, ...answer };
+            finishedParts = [...new Set([...finishedParts, part])];
+            yield* run.showProgress(finishedParts, run.showsDrafts ? yield* draftGuide : null);
+          }, oneAtATime.withPermits(1));
+          yield* Effect.forEach(
             PullRequestReviewGuidePart.literals,
-            (part) => writePart(part).pipe(Effect.tap(() => claim.finishPart(part))),
+            Effect.fnUntraced(function* (part) {
+              const answer = yield* writePart(part);
+              yield* showAnswer(part, answer);
+              if (!settings.reviewGuideClaimChecksEnabled) return;
+              const claims = splitClaims(claimsIn(answer));
+              if (claims.length === 0 || !(yield* run.isOwned)) return;
+              yield* showAnswer(part, yield* checkClaims(part, answer, claims));
+            }),
             { concurrency: "unbounded" },
           );
-          const generated: ReviewGuideGenerationResult = Object.assign({ stops: [] }, ...answers);
-          const [citedFiles, headFiles] = yield* Effect.all(
-            [readCitedFiles(checkout.path, citedPaths(generated)), listHeadFiles(checkout.path)],
-            { concurrency: "unbounded" },
-          );
-          return normalizeReviewGuide(
-            generated,
-            change,
-            citedFiles,
-            repositoryPathCheck(headFiles, change),
-          );
+          return yield* guideFrom(generated);
         }),
       ),
       Effect.scoped,
     );
-    const guide: PullRequestReviewGuide = {
-      headSha,
-      generatedAt: yield* nowIso,
-      modelSelection,
-      ...written,
-    };
     yield* ownership.withPermits(1)(
       Effect.gen(function* () {
-        if (yield* claim.owns) yield* guides.put(key, guide);
+        if (yield* run.isOwned) yield* guides.put(key, guide);
       }),
     );
   });
@@ -681,34 +742,44 @@ const make = Effect.gen(function* () {
     );
     if (claimed !== running) return { guide: stored, run: claimed, currentHeadSha, started: false };
 
-    const isOwned = (run: PullRequestReviewGuideRun | undefined) =>
+    const isOwned = (
+      run: PullRequestReviewGuideRun | undefined,
+    ): run is Extract<PullRequestReviewGuideRun, { _tag: "Running" }> =>
       run?._tag === "Running" &&
       run.headSha === running.headSha &&
       run.startedAt === running.startedAt;
-    const owns = Ref.get(runs).pipe(Effect.map((current) => isOwned(current.get(runKey))));
-    const finish = (next: PullRequestReviewGuideRun | null) =>
-      Ref.update(runs, (current) => {
-        if (!isOwned(current.get(runKey))) return current;
-        const updated = new Map(current);
-        if (next === null) updated.delete(runKey);
-        else updated.set(runKey, next);
-        return updated;
-      });
-    const finishPart = (part: PullRequestReviewGuidePart) =>
+    const finish = (failed: Extract<PullRequestReviewGuideRun, { _tag: "Failed" }> | null) =>
       Ref.update(runs, (current) => {
         const run = current.get(runKey);
-        return run?._tag === "Running" && isOwned(run)
+        if (!isOwned(run)) return current;
+        const updated = new Map(current);
+        if (failed === null) updated.delete(runKey);
+        else {
+          updated.set(runKey, {
+            ...failed,
+            ...(run.draft === undefined ? {} : { draft: run.draft }),
+          });
+        }
+        return updated;
+      });
+    const showProgress: OwnedRun["showProgress"] = (finishedParts, draft) =>
+      Ref.update(runs, (current) => {
+        const run = current.get(runKey);
+        return isOwned(run)
           ? new Map(current).set(runKey, {
               ...run,
-              finishedParts: [...(run.finishedParts ?? []), part],
+              finishedParts,
+              ...(draft === null ? {} : { draft }),
             })
           : current;
       });
     // Servers sharing this repository's refs (linked worktrees) must not name the same base ref.
     const runId = yield* random.uuidV4();
     yield* write(input, key, workspaceRoot, locator, detail, currentHeadSha, runId, {
-      owns,
-      finishPart,
+      isOwned: Ref.get(runs).pipe(Effect.map((current) => isOwned(current.get(runKey)))),
+      startedAt: running.startedAt,
+      showsDrafts: stored === null,
+      showProgress,
     }).pipe(
       Effect.andThen(finish(null)),
       Effect.catchCause((cause) =>
