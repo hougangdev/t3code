@@ -8,6 +8,7 @@ import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   FocusIcon,
+  ImagesIcon,
   MessageCircleQuestionIcon,
   MessageSquareIcon,
 } from "lucide-react";
@@ -70,6 +71,8 @@ export function GuideContextPanel({
   onShowLines,
   onComment,
   onRemoveComment,
+  visualChangeCount,
+  onOpenVisualChanges,
   onAsk,
 }: {
   stop: PullRequestReviewGuideStop;
@@ -84,6 +87,8 @@ export function GuideContextPanel({
   onShowLines: (lines: LayerLines) => void;
   onComment: ((summary: LayerSummary) => void) | null;
   onRemoveComment: (commentId: string) => void;
+  visualChangeCount: number;
+  onOpenVisualChanges: () => void;
   onAsk: ((question: string, lines?: LayerSummary) => void) | null;
 }) {
   const gt = useGT();
@@ -225,6 +230,20 @@ export function GuideContextPanel({
                 {gt`${{ hidden: summaries.length - shown.length }} hidden by the complexity filter`}
               </p>
             ) : null}
+            {visualChangeCount === 0 ? null : (
+              <div>
+                <Button size="xs" variant="outline" onClick={onOpenVisualChanges}>
+                  <ImagesIcon aria-hidden />
+                  {gt`${plural(
+                    { count: visualChangeCount },
+                    {
+                      one: part`See ${{ count: visualChangeCount }} visual change`,
+                      other: part`See ${{ count: visualChangeCount }} visual changes`,
+                    },
+                  )}`}
+                </Button>
+              </div>
+            )}
             <LayerQuestions questions={stop.questions} onAsk={onAsk} />
           </>
         )}

@@ -76,7 +76,7 @@ import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { threadNotFound } from "../../threadAccess.ts";
+import { loadCaller, threadNotFound } from "../../threadAccess.ts";
 import {
   type ListThreadPullRequestsResult,
   PullRequestArtifactSelector,
@@ -702,6 +702,39 @@ const make = Effect.gen(function* () {
     repository: target.repository,
     number: target.number,
   });
+
+  const locateGuide = Effect.fn("PullRequestsToolkit.locateGuide")(function* (
+    input: PullRequestTargetInput,
+  ) {
+    const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
+    let named: Parameters<typeof locateAll>[0][number] = input;
+    if (scope.thread !== undefined && !namesPullRequest(input)) {
+      const thread = yield* requireThread(PullRequestForgeError, undefined, false);
+      named = yield* branchTarget(thread, yield* projectOf(thread, PullRequestForgeError));
+    }
+    const [entry] = yield* locateAll([named]);
+    if (entry !== undefined && entry.target === null) {
+      return yield* new PullRequestGuideFailedError({ detail: entry.failure ?? "" });
+    }
+    // Hosts readable without a checkout (GitHub, Bitbucket, Forgejo) are read through the
+    // caller's project; PullRequestService decides whether the host allows that.
+    const project = entry?.project ?? entry?.callerProject;
+    if (entry === undefined || entry.target === null || project === undefined) {
+      return yield* new PullRequestProjectNotFoundError({
+        repository: entry?.target.repository ?? input.repository ?? "",
+      });
+    }
+    return { target: entry.target, project, ownProject: entry.project };
+  });
+
+  const guideFailure =
+    (target: { readonly repository: string }, ownProject: OrchestrationProjectShell | undefined) =>
+    (error: PullRequestService.PullRequestError) =>
+      ownProject === undefined &&
+      error._tag === "PullRequestUnavailableError" &&
+      (error.reason === "provider-unsupported" || error.reason === "repository-without-project")
+        ? new PullRequestProjectNotFoundError({ repository: target.repository })
+        : new PullRequestGuideFailedError({ detail: guideFailureDetail(error), cause: error });
 
   const withoutDraft = ({ draft: _, ...run }: PullRequestReviewGuideRun) => run;
 
@@ -1362,49 +1395,52 @@ const make = Effect.gen(function* () {
     ),
     read_pull_request_guide: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
-        let named: Parameters<typeof locateAll>[0][number] = input;
-        if (scope.thread !== undefined && !namesPullRequest(input)) {
-          const thread = yield* requireThread(PullRequestForgeError, undefined, false);
-          named = yield* branchTarget(thread, yield* projectOf(thread, PullRequestForgeError));
-        }
-        const [entry] = yield* locateAll([named]);
-        if (entry !== undefined && entry.target === null) {
-          return yield* new PullRequestGuideFailedError({ detail: entry.failure ?? "" });
-        }
-        // Hosts readable without a checkout (GitHub, Bitbucket, Forgejo) are read through the
-        // caller's project; PullRequestService decides whether the host allows that.
-        const project = entry?.project ?? entry?.callerProject;
-        if (entry === undefined || entry.target === null || project === undefined) {
-          return yield* new PullRequestProjectNotFoundError({
-            repository: entry?.target.repository ?? input.repository ?? "",
-          });
-        }
-        const target = entry.target;
+        const { target, project, ownProject } = yield* locateGuide(input);
         const { guide, run, currentHeadSha } = yield* reviewGuides
           .get(guideReference(project, target))
-          .pipe(
-            Effect.mapError((error) =>
-              entry.project === undefined &&
-              error._tag === "PullRequestUnavailableError" &&
-              (error.reason === "provider-unsupported" ||
-                error.reason === "repository-without-project")
-                ? new PullRequestProjectNotFoundError({ repository: target.repository })
-                : new PullRequestGuideFailedError({
-                    detail: guideFailureDetail(error),
-                    cause: error,
-                  }),
-            ),
-          );
+          .pipe(Effect.mapError(guideFailure(target, ownProject)));
         return {
-          host: entry.target.host,
-          repository: entry.target.repository,
-          number: entry.target.number,
-          url: entry.target.url,
+          host: target.host,
+          repository: target.repository,
+          number: target.number,
+          url: target.url,
           guide,
           run: run === null ? null : withoutDraft(run),
           currentHeadSha,
           stale: guide !== null && currentHeadSha !== null && guide.headSha !== currentHeadSha,
+        };
+      }),
+    ),
+    save_pull_request_visual_changes: McpToolAccess.writesWithCapability((input) =>
+      Effect.gen(function* () {
+        const { caller, limits } = yield* loadCaller();
+        const { target, project, ownProject } = yield* locateGuide(input);
+        let readableFolder: string | null = null;
+        if (limits.runtimeMode !== "full-access") {
+          const callerProject =
+            caller === undefined ? undefined : yield* projectOf(caller, PullRequestForgeError);
+          const folder = caller?.worktreePath ?? callerProject?.workspaceRoot;
+          if (folder === undefined) {
+            return yield* new PullRequestGuideFailedError({
+              detail: "Only a thread with a project folder or full access may pass pictures.",
+            });
+          }
+          readableFolder = folder;
+        }
+        const { guide, visualCheck, currentHeadSha, mostlyDifferent } = yield* reviewGuides
+          .saveVisualCheck(guideReference(project, target), input, readableFolder)
+          .pipe(Effect.mapError(guideFailure(target, ownProject)));
+        const pictured = new Set(visualCheck?.changes.flatMap(({ placeIds }) => placeIds));
+        return {
+          host: target.host,
+          repository: target.repository,
+          number: target.number,
+          url: target.url,
+          stale: currentHeadSha !== null && input.headSha !== currentHeadSha,
+          placesWithoutPicture: (guide?.visualChanges?.places ?? [])
+            .filter(({ id }) => !pictured.has(id))
+            .map(({ name }) => name),
+          mostlyDifferent,
         };
       }),
     ),

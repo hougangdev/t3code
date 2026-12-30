@@ -1837,6 +1837,7 @@ it.effect("tool_search for pull_request finds the tools that create and merge on
       "unwatch_pull_request",
       "write_pull_request_guides",
       "read_pull_request_guide",
+      "save_pull_request_visual_changes",
       "pull_request_read",
       "pull_request_list",
       "pull_request_create",
@@ -1853,7 +1854,7 @@ it.effect("tool_search for pull_request finds the tools that create and merge on
     expect(found.tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(["pull_request_create", "pull_request_merge"]),
     );
-    expect(found.notice).toContain("6 omitted");
+    expect(found.notice).toContain("7 omitted");
   }),
 );
 

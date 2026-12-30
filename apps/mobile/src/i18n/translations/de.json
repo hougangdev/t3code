@@ -3395,6 +3395,8 @@
   "b0207a2c1cec365b": [["count", "plural", { "one": ["Versucht, das Beobachten von ", ["count"], " Pull Request zu beenden"], "other": ["Versucht, das Beobachten von ", ["count"], " Pull Requests zu beenden"] }]],
   "d5a3e620a8c7c609": [["count", "plural", { "one": [["count"], " Review-Leitfaden gelesen"], "other": [["count"], " Review-Leitfäden gelesen"] }]],
   "3afa63f7ab9be83c": [["count", "plural", { "one": ["Versucht, ", ["count"], " Review-Leitfaden zu lesen"], "other": ["Versucht, ", ["count"], " Review-Leitfäden zu lesen"] }]],
+  "2efce5cdb1629590": [["count", "plural", { "one": "Saved before and after pictures", "other": ["Saved before and after pictures ", ["count"], " times"] }]],
+  "9964236d44543acc": [["count", "plural", { "one": "Tried to save before and after pictures", "other": ["Tried to save before and after pictures ", ["count"], " times"] }]],
   "6ae4859c99e1fee6": [["count", "plural", { "one": ["Issues ", ["count"], "-mal aufgelistet"], "other": ["Issues ", ["count"], "-mal aufgelistet"] }]],
   "9e3d155e5b7ce987": [["count", "plural", { "one": [["count"], "-mal versucht, Issues aufzulisten"], "other": [["count"], "-mal versucht, Issues aufzulisten"] }]],
   "684b8803fe7b6818": [["count", "plural", { "one": [["count"], " Issue gelesen"], "other": [["count"], " Issues gelesen"] }]],

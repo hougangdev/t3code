@@ -3,7 +3,11 @@ import type {
   PullRequestReviewGuideStop,
 } from "@t3tools/contracts/pullRequestReviewGuide";
 import { highestFileScore } from "@t3tools/client-runtime/review-guide-files";
-import { guideViews, type GuideView } from "@t3tools/client-runtime/review-guide-map";
+import {
+  guideViews,
+  type GuideView,
+  type VisualChangesState,
+} from "@t3tools/client-runtime/review-guide-map";
 import {
   reviewedPaths,
   stopFilePaths,
@@ -14,6 +18,7 @@ import {
   ArrowRightIcon,
   CheckIcon,
   FileIcon,
+  ImagesIcon,
   LayersIcon,
   LayoutListIcon,
   NetworkIcon,
@@ -26,12 +31,14 @@ import { cn } from "~/lib/utils";
 import { Badge } from "../../ui/badge";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../../ui/preview-card";
 import { ToggleGroup, ToggleGroupItem } from "../../ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { GuideFileList } from "./GuideFileList";
 import { GuideFileScore } from "./GuideFileScore";
 import { GuideProse } from "./GuideProse";
 
 export const GUIDE_VIEW_LABELS = {
   overview: { label: msg({ context: "review guide view" })`Overview`, Icon: LayoutListIcon },
+  "visual-changes": { label: msg("Visual changes"), Icon: ImagesIcon },
   "blast-radius": { label: msg("Blast radius"), Icon: RadarIcon },
   architecture: { label: msg("Architecture impact"), Icon: NetworkIcon },
 } as const;
@@ -45,6 +52,7 @@ const ACTIVE_ROW_CLASS =
 
 export function GuideRail({
   guide,
+  visualChanges,
   view,
   seen,
   isFileViewed,
@@ -53,6 +61,7 @@ export function GuideRail({
   onSelectFile,
 }: {
   guide: PullRequestReviewGuide;
+  visualChanges: VisualChangesState;
   view: GuideView;
   seen: ReadonlySet<number>;
   isFileViewed: (path: string) => boolean;
@@ -68,7 +77,17 @@ export function GuideRail({
   stops.forEach((stop, index) => {
     for (const path of stopFilePaths(stop)) if (!firstStop.has(path)) firstStop.set(path, index);
   });
-  const viewsBeforeStops = guideViews(guide).filter((entry) => typeof entry !== "number");
+  const viewsBeforeStops = guideViews(guide, visualChanges._tag).filter(
+    (entry) => typeof entry !== "number",
+  );
+  const rows =
+    visualChanges._tag === "NothingToSee"
+      ? viewsBeforeStops.toSpliced(
+          viewsBeforeStops.includes("overview") ? 1 : 0,
+          0,
+          "visual-changes",
+        )
+      : viewsBeforeStops;
 
   return (
     <nav aria-label={gt`Review tour`} className="flex min-h-0 flex-col gap-3">
@@ -101,9 +120,16 @@ export function GuideRail({
         />
       ) : (
         <>
-          {viewsBeforeStops.length > 0 ? (
+          {rows.length > 0 ? (
             <ul className="flex flex-col gap-0.5 border-b border-border/60 pb-3">
-              {viewsBeforeStops.map((entry) => {
+              {rows.map((entry) => {
+                if (entry === "visual-changes" && visualChanges._tag === "NothingToSee") {
+                  return (
+                    <li key={entry}>
+                      <NoVisualChangesRow reason={visualChanges.reason} />
+                    </li>
+                  );
+                }
                 const { label, Icon } = GUIDE_VIEW_LABELS[entry];
                 const active = view === entry;
                 return (
@@ -147,6 +173,33 @@ export function GuideRail({
         </>
       )}
     </nav>
+  );
+}
+
+function NoVisualChangesRow({ reason }: { reason: string }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { label, Icon } = GUIDE_VIEW_LABELS["visual-changes"];
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-disabled
+            className={cn(ROW_CLASS, "cursor-default items-center text-sm opacity-50")}
+          />
+        }
+      >
+        <span className="flex size-5 shrink-0 items-center justify-center">
+          <Icon aria-hidden className="size-3.5" />
+        </span>
+        {messages(label)}
+      </TooltipTrigger>
+      <TooltipPopup side="right">
+        {reason === "" ? gt`Nothing a person looks at changes here.` : reason}
+      </TooltipPopup>
+    </Tooltip>
   );
 }
 

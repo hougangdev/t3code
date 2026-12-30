@@ -82,6 +82,7 @@ A turn's diff shows only that turn's own edits, commits, and conflict fixes—ex
 Open a pull request's **Lighthouse** tab and click **Run Lighthouse** to have Claude or Codex read the PR in a temporary read-only checkout. On web and desktop, type `/lighthouse` in a thread to run it on that thread's pull request. The review has:
 
 - **Overview**: the size of the change, what changed, which files to read first and why, and the reading order.
+- **Visual changes**: what a person will see differently, in any kind of project: a web page, an app screen, the output of a command, an email or a document. See [Pictures of visual changes](#pictures-of-visual-changes).
 - **Blast radius**: a map of what uses the changed code, the tests that cover it and what it uses. A solid line cites the code where the two meet; a dashed line is not confirmed. Several tests are stacked into one card until you choose **Expand all**.
 - **Architecture impact**: a map of the systems and parts the change touches, with **Before** and **After** views.
 - **Layers**: the change in reading order. Each layer shows its files as full diffs, with short summaries of the lines worth reading beside them. Hover a layer to see why it comes where it does and which layers it depends on. Mechanical changes come last.
@@ -90,15 +91,23 @@ On the two maps, drag or scroll to move around, zoom with Ctrl or ⌘ and scroll
 
 Lighthouse also scores files by how closely to read them. The score adds up the signals listed beside the file, such as logic that is easy to get wrong (+3), a change to sign-in or security (+3), deleted data (+3), used by five or more other files (+2) or over 150 added lines (+2). Files with the same score are listed largest change first. At 6 or more, read the file closely; at 3 to 5, read it; below 3, skim it. A score says where to look, not that something is wrong. The same number appears in the **Files** list, on layers, on both maps and in the **Code** tab's file tree, which you can order **By importance** or **By folder**. Tests are listed apart without a score, and so are generated and lock files. To score code that matters in your repository, name it in **Lighthouse instructions**.
 
-Four agents work at the same time, one each for the layers, the files to read first, the blast radius and the architecture. The first time you run it on a pull request, each part opens as soon as its agent finishes. When you run it again, the last review stays open until the new one is complete. If an agent stops before it finishes its part, Lighthouse runs that part once more. If it is unfinished again, the review opens with a notice that lists what is missing. If a first run fails, the parts that were done stay readable until you run it again or the pull request changes. At most eight agents write and four agents check at once; the rest wait.
+Five agents work at the same time, one each for the layers, the files to read first, the visual changes, the blast radius and the architecture. The first time you run it on a pull request, each part opens as soon as its agent finishes. When you run it again, the last review stays open until the new one is complete. If an agent stops before it finishes its part, Lighthouse runs that part once more. If it is unfinished again, the review opens with a notice that lists what is missing. If a first run fails, the parts that were done stay readable until you run it again or the pull request changes. At most eight agents write and four agents check at once; the rest wait.
 
-More agents then check the files to read first, the blast radius and the architecture against the code. A statement the code contradicts is corrected, or removed when nothing true is left of it. A connection the code does not have is removed, and one wrongly shown as new, changed or removed is relabeled. The layers are not checked. This uses about two to three times as much of your plan as the review alone; turn it off with **Check Lighthouse claims** in **Settings → Source control & issues**.
+More agents then check the files to read first, the visual changes, the blast radius and the architecture against the code. A statement the code contradicts is corrected, or removed when nothing true is left of it. A connection the code does not have is removed, and one wrongly shown as new, changed or removed is relabeled. The layers are not checked. This uses about two to three times as much of your plan as the review alone; turn it off with **Check Lighthouse claims** in **Settings → Source control & issues**.
 
 Nothing runs until you ask. Hide the tab in **Settings → Source control & issues → Lighthouse**. The mobile apps show the layers in a tab called **Guide**.
 
 - Customize emphasis/ordering via **Lighthouse instructions** in **Settings → Source control & issues** (project-overridable).
 - On web, select lines in any layer to add review comments or ask an agent about them.
 - Agents can also run it for multiple PRs when asked. Choose **Run Lighthouse again** from the PR's **⋯** menu after new pushes.
+
+#### Pictures of visual changes
+
+Lighthouse reads code and does not run your project, so **Visual changes** starts as a list of the places that should look different, marked **Not checked**. Choose the button on the page to ask an agent to open each place before and after the change. The agent works in a thread on the pull request, with that thread's permissions, and may need your project to run on that machine.
+
+Each change is then shown as a before and an after picture, cut to the part that differs, with a red box around the difference. Output from a command is shown as text with the changed lines marked. The button under a change opens the layer that caused it. The page also lists the places that looked the same and the places the agent could not open, with the reason.
+
+If the pull request changes after the pictures were taken, the page says so and lets you ask for new ones. When a pull request changes nothing a person sees, **Visual changes** is greyed out in the list and says why when you hover it. T3 Code keeps the pictures on the machine that runs it and does not post them to the pull request. The mobile apps do not show this page.
 
 ### Pull request sharing across environments
 

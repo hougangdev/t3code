@@ -1,6 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
+import type {
+  PullRequestReviewGuide,
+  PullRequestReviewGuideVisualChanges,
+} from "@t3tools/contracts/pullRequestReviewGuide";
 import { highestFileScore } from "@t3tools/client-runtime/review-guide-files";
 import type { GuideMapCard } from "@t3tools/client-runtime/review-guide-map";
 import {
@@ -9,6 +12,7 @@ import {
   stepGuideView,
   stopNumbersNeeding,
   type GuideView,
+  type VisualChangesState,
 } from "@t3tools/client-runtime/review-guide-map";
 import { T, useGT, Var } from "gt-react";
 import { PanelLeftCloseIcon } from "lucide-react";
@@ -34,6 +38,7 @@ import { type GuideCardQuestion, GuideMapEmpty } from "./GuideMap";
 import { GuideOverview, type GuideChangeSize } from "./GuideOverview";
 import { GuideRail } from "./GuideRail";
 import { GuideViewHeader } from "./GuideViewHeader";
+import { GuideVisualChanges } from "./GuideVisualChanges";
 import type { GuideCommenting } from "./GuideCommentDraft";
 import { GuideLayer, type GuideLayerHandle, type LayerFileTarget } from "./GuideLayer";
 import type { LayerLines } from "./GuideLayer.logic";
@@ -52,6 +57,7 @@ export function GuideTour({
   environmentId,
   reference,
   guide,
+  visualChanges,
   stale,
   changes,
   viewedFiles,
@@ -62,12 +68,14 @@ export function GuideTour({
   commenting,
   onAsk,
   onAskAboutCard,
+  onAskForPictures,
   onFinish,
   onOpenFile,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   guide: PullRequestReviewGuide;
+  visualChanges: VisualChangesState;
   stale: boolean;
   changes: GuideChangeSize;
   viewedFiles: boolean;
@@ -78,6 +86,7 @@ export function GuideTour({
   commenting: GuideCommenting | null;
   onAsk: ((stop: number, question: string, lines?: LayerLines) => void) | null;
   onAskAboutCard: ((card: GuideCardQuestion) => void) | null;
+  onAskForPictures: ((places: PullRequestReviewGuideVisualChanges["places"]) => void) | null;
   onFinish: (() => void) | null;
   onOpenFile: (path: string) => void;
 }) {
@@ -96,7 +105,7 @@ export function GuideTour({
   const filesViewed = usePullRequestFilesViewed({ environmentId, reference, enabled: viewedFiles });
 
   const stopCount = guide.stops.length;
-  const views = guideViews(guide);
+  const views = guideViews(guide, visualChanges._tag);
   const view = tour.view !== null && views.includes(tour.view) ? tour.view : (views[0] ?? 0);
   const stop = typeof view === "number" ? (guide.stops[view] ?? null) : null;
   const stopIndexFor = (card: GuideMapCard) => firstStopShowing(guide.stops, card.paths);
@@ -184,6 +193,7 @@ export function GuideTour({
   const rail = (collapseButton: ReactNode) => (
     <GuideRail
       guide={guide}
+      visualChanges={visualChanges}
       view={view}
       seen={tour.seen}
       isFileViewed={filesViewed.isViewed}
@@ -260,6 +270,19 @@ export function GuideTour({
               onOpenFile={goToFile}
               onAsk={onAsk}
             />
+          ) : view === "visual-changes" ? (
+            <GuideVisualChanges
+              environmentId={environmentId}
+              guide={guide}
+              state={visualChanges}
+              onOpenStop={goTo}
+              onAsk={onAskAboutCard}
+              onAskForPictures={
+                onAskForPictures === null
+                  ? null
+                  : () => onAskForPictures(guide.visualChanges?.places ?? [])
+              }
+            />
           ) : (view === "blast-radius" || view === "architecture") &&
             guide.incomplete?.sections.includes(view) ? (
             <GuideMapEmpty>
@@ -294,6 +317,14 @@ export function GuideTour({
               onAllFilesViewed={() => markRead(view)}
               onNext={() => step(1)}
               onOpenStop={(stopNumber) => goTo(stopNumber - 1)}
+              visualChangeCount={
+                visualChanges._tag === "Checked"
+                  ? visualChanges.check.changes.filter(
+                      ({ paths }) => firstStopShowing([stop], paths) !== null,
+                    ).length
+                  : 0
+              }
+              onOpenVisualChanges={() => goTo("visual-changes")}
               onAsk={onAsk === null ? null : (question, lines) => onAsk(view, question, lines)}
               onFinish={
                 onFinish === null

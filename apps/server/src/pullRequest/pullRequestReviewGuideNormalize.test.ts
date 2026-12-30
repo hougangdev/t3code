@@ -459,6 +459,7 @@ describe("an incomplete review guide", () => {
       ],
       links: [],
     },
+    visualChanges: { reason: "Only moves work to the background.", places: [] },
   };
   const withoutMaps = { fileReviews: [], architecture: null, blastRadius: null };
   const stoppedEarly: ReviewGuideGenerationResult = {
@@ -529,6 +530,37 @@ describe("an incomplete review guide", () => {
       unplacedFiles: 0,
     });
     expect(unfinishedIn("blast-radius", { blastRadius: finished.blastRadius! }, large)).toBeNull();
+  });
+
+  it("keeps the places that change and only the changed files behind them", () => {
+    const place = {
+      id: "queue",
+      name: "Queue page",
+      kind: "Web page",
+      status: "added" as const,
+      summary: "Lists the waiting jobs.",
+      howToOpen: "/queue",
+      paths: [paths[0]!, "src/untouched.ts"],
+    };
+    const { visualChanges } = normalizeReviewGuide(
+      {
+        ...finished,
+        visualChanges: {
+          reason: "",
+          places: [
+            place,
+            { ...place, name: "A repeat" },
+            { ...place, id: "home", status: "unchanged" },
+          ],
+        },
+      },
+      large,
+    );
+    expect(visualChanges?.places).toEqual([{ ...place, paths: [paths[0]] }]);
+    expect(unfinishedIn("visual-changes", {}, large)).toEqual({
+      sections: ["visual-changes"],
+      unplacedFiles: 0,
+    });
   });
 
   it("gives way to the answer that is missing less", () => {

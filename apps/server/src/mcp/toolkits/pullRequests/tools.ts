@@ -20,6 +20,7 @@ import {
   PullRequestVisibility,
 } from "@t3tools/contracts/pullRequest";
 import {
+  PullRequestPictureBox,
   PullRequestReviewGuide,
   PullRequestReviewGuideRun,
 } from "@t3tools/contracts/pullRequestReviewGuide";
@@ -604,6 +605,67 @@ const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true);
 
+const VisualChangeSide = Schema.Struct({
+  note: TrimmedNonEmptyString.annotate({ description: "What to notice, in a few words." }),
+  path: Schema.optional(TrimmedNonEmptyString).annotate({ description: "PNG file." }),
+  text: Schema.optional(Schema.String).annotate({ description: "Terminal output, not a PNG." }),
+  box: Schema.optional(PullRequestPictureBox).annotate({
+    description: "The change, in picture pixels. Default: every differing pixel.",
+  }),
+});
+
+const PlaceNames = Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(200));
+
+export const SavePullRequestVisualChangesInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  ...GuideTarget.fields,
+  number: BranchDefaultNumber,
+  headSha: Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)).annotate({
+    description: "Full PR commit pictured as after.",
+  }),
+  compared: PlaceNames.check(Schema.isMinLength(1)).annotate({
+    description: "Every place opened before and after, also those that look the same.",
+  }),
+  notOpened: PlaceNames.annotate({ description: "Places not compared, each with why." }),
+  changes: Schema.Array(
+    Schema.Struct({
+      title: TrimmedNonEmptyString,
+      placeIds: Schema.Array(TrimmedNonEmptyString).annotate({
+        description: "Ids in the guide's visualChanges.places, else [].",
+      }),
+      paths: Schema.Array(TrimmedNonEmptyString).annotate({
+        description: "Changed files that cause it.",
+      }),
+      alsoOn: PlaceNames.annotate({ description: "Other places with this change." }),
+      before: Schema.NullOr(VisualChangeSide).annotate({ description: "null: did not exist." }),
+      after: Schema.NullOr(VisualChangeSide).annotate({ description: "null: removed." }),
+    }),
+  ).check(Schema.isMaxLength(20)),
+});
+
+export const SavePullRequestVisualChangesResult = Schema.Struct({
+  ...PullRequestIdentity,
+  stale: Schema.Boolean.annotate({ description: "True when headSha is not the PR head." }),
+  placesWithoutPicture: Schema.Array(Schema.String),
+  mostlyDifferent: Schema.Array(Schema.String).annotate({
+    description: "Changes whose box covers most of the picture. Pass box and save again.",
+  }),
+});
+
+const SavePullRequestVisualChangesTool = Tool.make("save_pull_request_visual_changes", {
+  description:
+    "Show before and after pictures of a PR in its review, for any kind of UI. Replaces the last set. Picture the merge base and the head in the same state with the same data. One entry per visible change.",
+  parameters: SavePullRequestVisualChangesInput,
+  success: SavePullRequestVisualChangesResult,
+  failure: PullRequestToolError,
+  dependencies: guideDependencies,
+})
+  .annotate(Tool.Title, "Save pull request visual changes")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
 export const ThreadPullRequestInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   number: BranchDefaultNumber,
@@ -1068,6 +1130,7 @@ export const PullRequestsToolkit = Toolkit.make(
   UnwatchPullRequestTool,
   WritePullRequestGuidesTool,
   ReadPullRequestGuideTool,
+  SavePullRequestVisualChangesTool,
   ReadPullRequestTool,
   ListPullRequestsTool,
   CreatePullRequestTool,

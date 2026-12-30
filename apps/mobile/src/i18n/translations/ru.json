@@ -3435,6 +3435,8 @@
   ],
   "d5a3e620a8c7c609": [["count", "plural", { "few": ["Прочитано ", ["count"], " руководства по ревью"], "many": ["Прочитано ", ["count"], " руководств по ревью"], "one": ["Прочитано ", ["count"], " руководство по ревью"], "other": ["Прочитано ", ["count"], " руководства по ревью"] }]],
   "3afa63f7ab9be83c": [["count", "plural", { "few": ["Попытка прочитать ", ["count"], " руководства по ревью"], "many": ["Попытка прочитать ", ["count"], " руководств по ревью"], "one": ["Попытка прочитать ", ["count"], " руководство по ревью"], "other": ["Попытка прочитать ", ["count"], " руководства по ревью"] }]],
+  "2efce5cdb1629590": [["count", "plural", { "one": "Saved before and after pictures", "other": ["Saved before and after pictures ", ["count"], " times"] }]],
+  "9964236d44543acc": [["count", "plural", { "one": "Tried to save before and after pictures", "other": ["Tried to save before and after pictures ", ["count"], " times"] }]],
   "6ae4859c99e1fee6": [["count", "plural", { "few": ["Список issue получен ", ["count"], " раза"], "many": ["Список issue получен ", ["count"], " раз"], "one": ["Список issue получен ", ["count"], " раз"], "other": ["Список issue получен ", ["count"], " раза"] }]],
   "9e3d155e5b7ce987": [["count", "plural", { "few": ["Попытка получить список issue: ", ["count"], " раза"], "many": ["Попытка получить список issue: ", ["count"], " раз"], "one": ["Попытка получить список issue: ", ["count"], " раз"], "other": ["Попытка получить список issue: ", ["count"], " раза"] }]],
   "684b8803fe7b6818": [["count", "plural", { "few": ["Прочитано ", ["count"], " issue"], "many": ["Прочитано ", ["count"], " issue"], "one": ["Прочитан ", ["count"], " issue"], "other": ["Прочитано ", ["count"], " issue"] }]],

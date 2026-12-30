@@ -50,6 +50,7 @@ import * as PullRequestService from "./PullRequestService.ts";
 import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
 import { claimsIn, splitClaims, withoutWrongClaims } from "./pullRequestReviewGuideClaims.ts";
+import { makeVisualCheckFiles, type VisualCheckSubmission } from "./pullRequestVisualCheckFiles.ts";
 import {
   citedPaths,
   incompleteIn,
@@ -101,6 +102,14 @@ export class PullRequestReviewGuideService extends Context.Service<
       PullRequestReviewGuideResult & { readonly started: boolean },
       PullRequestService.PullRequestError
     >;
+    readonly saveVisualCheck: (
+      input: PullRequestRef,
+      submission: VisualCheckSubmission,
+      readableFolder: string | null,
+    ) => Effect.Effect<
+      PullRequestReviewGuideResult & { readonly mostlyDifferent: ReadonlyArray<string> },
+      PullRequestService.PullRequestError
+    >;
   }
 >()("t3/pullRequest/PullRequestReviewGuideService") {}
 
@@ -123,6 +132,7 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const serviceScope = yield* Effect.scope;
   const random = yield* SecureRandom.SecureRandom;
+  const visualChecks = yield* makeVisualCheckFiles;
   const runs = yield* Ref.make<ReadonlyMap<string, PullRequestReviewGuideRun>>(new Map());
   const writingAgentSlots = yield* Semaphore.make(CONCURRENT_WRITING_AGENTS);
   const checkingAgentSlots = yield* Semaphore.make(CONCURRENT_CHECKING_AGENTS);
@@ -179,12 +189,13 @@ const make = Effect.gen(function* () {
     "PullRequestReviewGuideService.get",
   )(function* (input) {
     const { key } = yield* keyFor(input);
-    const [guide, detail, current] = yield* Effect.all(
-      [readStored(key), pullRequests.detail(input), Ref.get(runs)],
+    const [guide, visualCheck, detail, current] = yield* Effect.all(
+      [readStored(key), visualChecks.get(key), pullRequests.detail(input), Ref.get(runs)],
       { concurrency: "unbounded" },
     );
     return {
       guide,
+      visualCheck,
       run: current.get(keyString(key)) ?? null,
       currentHeadSha: detail.headSha ?? null,
     };
@@ -704,9 +715,10 @@ const make = Effect.gen(function* () {
     const locator = yield* requireOwnRepository(key, identity);
     const runKey = keyString(key);
     yield* pullRequests.invalidate({ reference: input });
-    const [detail, stored] = yield* Effect.all([pullRequests.detail(input), readStored(key)], {
-      concurrency: "unbounded",
-    });
+    const [detail, stored, visualCheck] = yield* Effect.all(
+      [pullRequests.detail(input), readStored(key), visualChecks.get(key)],
+      { concurrency: "unbounded" },
+    );
     const currentHeadSha = detail.headSha ?? null;
     if (currentHeadSha === null) {
       return yield* new PullRequestOperationError({
@@ -740,7 +752,9 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    if (claimed !== running) return { guide: stored, run: claimed, currentHeadSha, started: false };
+    if (claimed !== running) {
+      return { guide: stored, visualCheck, run: claimed, currentHeadSha, started: false };
+    }
 
     const isOwned = (
       run: PullRequestReviewGuideRun | undefined,
@@ -802,10 +816,19 @@ const make = Effect.gen(function* () {
       ),
       Effect.forkIn(serviceScope),
     );
-    return { guide: stored, run: running, currentHeadSha, started: true };
+    return { guide: stored, visualCheck, run: running, currentHeadSha, started: true };
   });
 
-  return PullRequestReviewGuideService.of({ get, generate });
+  const saveVisualCheck: PullRequestReviewGuideService["Service"]["saveVisualCheck"] = Effect.fn(
+    "PullRequestReviewGuideService.saveVisualCheck",
+  )(function* (input, submission, readableFolder) {
+    const { key } = yield* keyFor(input);
+    const { mostlyDifferent } = yield* visualChecks.save(key, submission, readableFolder);
+    yield* pullRequests.invalidate({ reference: input });
+    return { ...(yield* get(input)), mostlyDifferent };
+  });
+
+  return PullRequestReviewGuideService.of({ get, generate, saveVisualCheck });
 });
 
 export const layer = Layer.effect(PullRequestReviewGuideService, make);

@@ -3380,6 +3380,8 @@
   "b0207a2c1cec365b": [["count", "plural", { "other": [["count"], " 件のプルリクエストのウォッチを解除しようとしました"] }]],
   "d5a3e620a8c7c609": [["count", "plural", { "other": [["count"], " 件のレビューガイドを読み取りました"] }]],
   "3afa63f7ab9be83c": [["count", "plural", { "other": [["count"], " 件のレビューガイドを読み取ろうとしました"] }]],
+  "2efce5cdb1629590": [["count", "plural", { "one": "Saved before and after pictures", "other": ["Saved before and after pictures ", ["count"], " times"] }]],
+  "9964236d44543acc": [["count", "plural", { "one": "Tried to save before and after pictures", "other": ["Tried to save before and after pictures ", ["count"], " times"] }]],
   "6ae4859c99e1fee6": [["count", "plural", { "other": ["Issue を ", ["count"], " 回一覧表示しました"] }]],
   "9e3d155e5b7ce987": [["count", "plural", { "other": ["Issue を ", ["count"], " 回一覧表示しようとしました"] }]],
   "684b8803fe7b6818": [["count", "plural", { "other": [["count"], " 件の Issue を読み取りました"] }]],

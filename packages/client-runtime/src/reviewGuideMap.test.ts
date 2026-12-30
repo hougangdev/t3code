@@ -3,7 +3,7 @@ import type {
   PullRequestReviewGuideArchitecture,
   PullRequestReviewGuideBlastRadius,
 } from "@t3tools/contracts/pullRequestReviewGuide";
-import { expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   architectureMap,
@@ -16,6 +16,7 @@ import {
   type GuideMapBox,
   stepGuideView,
   stopNumbersNeeding,
+  visualChangesState,
 } from "./reviewGuideMap.ts";
 
 const stop = (path: string, buildsOn?: ReadonlyArray<number>) => ({
@@ -76,15 +77,76 @@ const blastRadius: PullRequestReviewGuideBlastRadius = {
 };
 
 it("puts the maps before the stops and leaves them out of a guide written without them", () => {
-  expect(guideViews(olderGuide)).toEqual([0, 1, 2]);
-  expect(guideViews({ ...olderGuide, fileReviews: [] })).toContain("overview");
-  expect(guideViews({ ...olderGuide, overview: "Adds retries.", blastRadius: null })).toEqual([
-    "overview",
-    "blast-radius",
-    0,
-    1,
-    2,
-  ]);
+  expect(guideViews(olderGuide, "NotWritten")).toEqual([0, 1, 2]);
+  expect(guideViews({ ...olderGuide, fileReviews: [] }, "NotWritten")).toContain("overview");
+  expect(
+    guideViews({ ...olderGuide, overview: "Adds retries.", blastRadius: null }, "NotWritten"),
+  ).toEqual(["overview", "blast-radius", 0, 1, 2]);
+});
+
+describe("visualChangesState", () => {
+  const place = {
+    id: "members",
+    name: "Members page",
+    kind: "Web page",
+    status: "changed" as const,
+    summary: "Shows a badge.",
+    howToOpen: "/members",
+    paths: ["members.tsx"],
+  };
+  const check = {
+    headSha: "head",
+    checkedAt: "2026-12-30T00:00:00.000Z",
+    compared: ["Members page"],
+    notOpened: [],
+    changes: [],
+  };
+  const expected = { visualChanges: { reason: "", places: [place] } };
+  const none = { visualChanges: { reason: "Only changes retries.", places: [] } };
+
+  it("never calls a change invisible when no part or picture says so", () => {
+    expect(visualChangesState({}, null, "head")).toEqual({ _tag: "NotWritten" });
+    expect(visualChangesState(expected, null, "head")).toEqual({
+      _tag: "NotChecked",
+      placesWithoutPicture: [place],
+    });
+    expect(visualChangesState(none, null, "head")).toEqual({
+      _tag: "NothingToSee",
+      reason: "Only changes retries.",
+    });
+  });
+
+  it("trusts pictures over what the code reader expected", () => {
+    expect(visualChangesState(none, check, "head")).toMatchObject({
+      _tag: "Checked",
+      stale: false,
+    });
+    expect(visualChangesState({}, check, "pushed")).toMatchObject({ _tag: "Checked", stale: true });
+    expect(visualChangesState(expected, check, "head")).toMatchObject({
+      placesWithoutPicture: [place],
+    });
+    const change = {
+      title: "Badge",
+      placeIds: ["members"],
+      paths: [],
+      alsoOn: [],
+      before: null,
+      after: null,
+    };
+    expect(visualChangesState(expected, { ...check, changes: [change] }, "head")).toMatchObject({
+      placesWithoutPicture: [],
+    });
+  });
+
+  it("opens only when there is something to look at", () => {
+    const guide = { ...olderGuide, overview: "Adds a badge.", blastRadius: null };
+    expect(guideViews(guide, "Checked").slice(0, 3)).toEqual([
+      "overview",
+      "visual-changes",
+      "blast-radius",
+    ]);
+    expect(guideViews(guide, "NothingToSee")).not.toContain("visual-changes");
+  });
 });
 
 it("steps between the maps and the stops and stays put at either end", () => {

@@ -143,9 +143,26 @@ export const PullRequestReviewGuideFileReview = Schema.Struct({
 });
 export type PullRequestReviewGuideFileReview = typeof PullRequestReviewGuideFileReview.Type;
 
+export const PullRequestReviewGuideVisualChanges = Schema.Struct({
+  reason: Schema.String,
+  places: Schema.Array(
+    Schema.Struct({
+      id: GuideText,
+      name: GuideText,
+      kind: Schema.String,
+      status: PullRequestReviewGuideChangeStatus,
+      summary: Schema.String,
+      howToOpen: Schema.String,
+      paths: Schema.Array(GuidePath),
+    }),
+  ),
+});
+export type PullRequestReviewGuideVisualChanges = typeof PullRequestReviewGuideVisualChanges.Type;
+
 export const PullRequestReviewGuidePart = Schema.Literals([
   "layers",
   "file-reviews",
+  "visual-changes",
   "blast-radius",
   "architecture",
 ]);
@@ -172,6 +189,7 @@ export const PullRequestReviewGuide = Schema.Struct({
   architecture: Schema.optionalKey(Schema.NullOr(PullRequestReviewGuideArchitecture)),
   blastRadius: Schema.optionalKey(Schema.NullOr(PullRequestReviewGuideBlastRadius)),
   fileReviews: Schema.optionalKey(Schema.Array(PullRequestReviewGuideFileReview)),
+  visualChanges: Schema.optionalKey(PullRequestReviewGuideVisualChanges),
   incomplete: Schema.optionalKey(PullRequestReviewGuideIncomplete),
 });
 export type PullRequestReviewGuide = typeof PullRequestReviewGuide.Type;
@@ -192,8 +210,52 @@ export const PullRequestReviewGuideRun = Schema.Union([
 ]);
 export type PullRequestReviewGuideRun = typeof PullRequestReviewGuideRun.Type;
 
+export const PullRequestPictureBox = Schema.Struct({
+  x: NonNegativeInt,
+  y: NonNegativeInt,
+  width: PositiveInt,
+  height: PositiveInt,
+});
+export type PullRequestPictureBox = typeof PullRequestPictureBox.Type;
+
+export const PullRequestVisualCheckSide = Schema.Union([
+  Schema.TaggedStruct("Picture", {
+    note: Schema.String,
+    attachmentId: TrimmedNonEmptyString,
+    width: PositiveInt,
+    height: PositiveInt,
+    box: Schema.NullOr(PullRequestPictureBox),
+  }),
+  Schema.TaggedStruct("Text", {
+    note: Schema.String,
+    lines: Schema.Array(Schema.String),
+    changedFrom: NonNegativeInt,
+    changedTo: NonNegativeInt,
+  }),
+]);
+export type PullRequestVisualCheckSide = typeof PullRequestVisualCheckSide.Type;
+
+export const PullRequestVisualCheck = Schema.Struct({
+  headSha: TrimmedNonEmptyString,
+  checkedAt: IsoDateTime,
+  compared: Schema.Array(TrimmedNonEmptyString),
+  notOpened: Schema.Array(TrimmedNonEmptyString),
+  changes: Schema.Array(
+    Schema.Struct({
+      title: TrimmedNonEmptyString,
+      placeIds: Schema.Array(GuideText),
+      paths: Schema.Array(GuidePath),
+      alsoOn: Schema.Array(TrimmedNonEmptyString),
+      before: Schema.NullOr(PullRequestVisualCheckSide),
+      after: Schema.NullOr(PullRequestVisualCheckSide),
+    }),
+  ),
+});
+export type PullRequestVisualCheck = typeof PullRequestVisualCheck.Type;
+
 export const PullRequestReviewGuideResult = Schema.Struct({
   guide: Schema.NullOr(PullRequestReviewGuide),
+  visualCheck: Schema.optionalKey(Schema.NullOr(PullRequestVisualCheck)),
   run: Schema.NullOr(PullRequestReviewGuideRun),
   currentHeadSha: Schema.NullOr(TrimmedNonEmptyString),
 });
