@@ -39,6 +39,8 @@ interface CanvasDrag {
   moved: boolean;
 }
 
+type RevealCard = (card: GuideMapBox, connected: ReadonlyArray<GuideMapBox>) => void;
+
 export function GuideCanvas({
   label,
   bounds,
@@ -53,8 +55,8 @@ export function GuideCanvas({
   focus: GuideMapBox | undefined;
   insets: CanvasInsets;
   onBackgroundClick: () => void;
-  renderOverlay: (reveal: (box: GuideMapBox) => void) => ReactNode;
-  children: (reveal: (box: GuideMapBox) => void) => ReactNode;
+  renderOverlay: (reveal: RevealCard) => ReactNode;
+  children: (reveal: RevealCard) => ReactNode;
 }) {
   const gt = useGT();
   const [element, setElement] = useState<HTMLDivElement | null>(null);
@@ -67,9 +69,9 @@ export function GuideCanvas({
   const move = (change: (current: CanvasViewport) => CanvasViewport) => {
     if (starting !== null) setMoved((current) => change(current ?? starting));
   };
-  const reveal = (box: GuideMapBox) => {
+  const reveal: RevealCard = (card, connected) => {
     if (size === null) return;
-    move((current) => revealBox(current, size, box, insetsBesideDetails(size, insets)));
+    move((current) => revealBox(current, size, card, connected, insetsBesideDetails(size, insets)));
   };
   const content = children(reveal);
 

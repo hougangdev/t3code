@@ -21,7 +21,7 @@ export interface CanvasInsets {
 const MIN_SCALE = 0.15;
 const MAX_SCALE = 2.5;
 const MAX_FIT_SCALE = 1.15;
-const MIN_STARTING_SCALE = 0.55;
+const MIN_STARTING_SCALE = 0.7;
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
@@ -62,9 +62,37 @@ export function startingViewport(
   focus: GuideMapBox | undefined,
 ): CanvasViewport {
   const fitted = fitViewport(size, bounds, insets);
-  return focus === undefined || fitted.scale >= MIN_STARTING_SCALE
-    ? fitted
-    : centeredOn(size, focus, insets, MIN_STARTING_SCALE);
+  if (focus === undefined || fitted.scale >= MIN_STARTING_SCALE) return fitted;
+  const scale = MIN_STARTING_SCALE;
+  const { x, y } = centeredOn(size, focus, insets, scale);
+  return {
+    x: withoutEmptyEdge(
+      x,
+      bounds.x * scale,
+      bounds.width * scale,
+      insets.left,
+      size.width - insets.right,
+    ),
+    y: withoutEmptyEdge(
+      y,
+      bounds.y * scale,
+      bounds.height * scale,
+      insets.top,
+      size.height - insets.bottom,
+    ),
+    scale,
+  };
+}
+
+function withoutEmptyEdge(
+  offset: number,
+  start: number,
+  length: number,
+  min: number,
+  max: number,
+): number {
+  if (length <= max - min) return min + (max - min - length) / 2 - start;
+  return clamp(offset, max - start - length, min - start);
 }
 
 export function zoomViewport(
@@ -91,6 +119,17 @@ export function insetsBesideDetails(size: CanvasSize, insets: CanvasInsets): Can
     : { ...insets, bottom: size.height / 2 + DETAILS_BOTTOM };
 }
 
+function boxAroundAll(boxes: ReadonlyArray<GuideMapBox>): GuideMapBox {
+  const x = Math.min(...boxes.map((box) => box.x));
+  const y = Math.min(...boxes.map((box) => box.y));
+  return {
+    x,
+    y,
+    width: Math.max(...boxes.map((box) => box.x + box.width)) - x,
+    height: Math.max(...boxes.map((box) => box.y + box.height)) - y,
+  };
+}
+
 function shiftInto(start: number, length: number, min: number, max: number): number {
   if (start < min) return min - start;
   if (start + length > max) return Math.max(max - (start + length), min - start);
@@ -100,10 +139,17 @@ function shiftInto(start: number, length: number, min: number, max: number): num
 export function revealBox(
   viewport: CanvasViewport,
   size: CanvasSize,
-  box: GuideMapBox,
+  card: GuideMapBox,
+  connected: ReadonlyArray<GuideMapBox>,
   insets: CanvasInsets,
 ): CanvasViewport {
   const { x, y, scale } = viewport;
+  const together = boxAroundAll([card, ...connected]);
+  const box =
+    together.width * scale <= size.width - insets.left - insets.right &&
+    together.height * scale <= size.height - insets.top - insets.bottom
+      ? together
+      : card;
   return {
     x: x + shiftInto(x + box.x * scale, box.width * scale, insets.left, size.width - insets.right),
     y:

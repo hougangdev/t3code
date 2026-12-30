@@ -709,41 +709,94 @@ export function layoutBlastRadiusMap(map: GuideMap): GuideMapLayout {
       ),
     ).flatMap((tops) => [...tops]),
   );
+  const passColumn = passBetweenCards(
+    columns.map((column, index) => ({
+      x: columnX(index),
+      boxes: column.flatMap(({ group, ids }) => [
+        ...(groups.get(group.id)!.x === columnX(index) ? [groups.get(group.id)!] : []),
+        ...ids.map((id) => cards.get(id)!),
+      ]),
+    })),
+  );
   const links = new Map(
     map.links.map((link) => {
       const from = cards.get(link.from)!;
       const to = cards.get(link.to)!;
+      const gap = gapOf(link);
       const label = {
-        x: columnX(gapOf(link)) + NODE.width + (NODE_GAP - NODE_LABEL.width) / 2,
+        x: columnX(gap) + NODE.width + (NODE_GAP - NODE_LABEL.width) / 2,
         y: labelTops.get(link.id)!,
         width: NODE_LABEL.width,
         height: NODE_LABEL.height,
       };
-      const middle = center(label);
-      const cardEdge = (box: GuideMapBox) => ({
-        x: box.x < label.x ? box.x + box.width : box.x,
-        y: center(box).y,
-      });
-      const labelEdge = (box: GuideMapBox) => ({
-        x: box.x < label.x ? label.x : label.x + label.width,
-        y: middle.y,
-      });
-      const [start, labelStart, labelEnd, end] = [
-        cardEdge(from),
-        labelEdge(from),
-        labelEdge(to),
-        cardEdge(to),
+      const middle = center(label).y;
+      if (from.x === to.x) {
+        const besideLabel = from.x < label.x;
+        const cardX = besideLabel ? from.x + from.width : from.x;
+        const labelX = besideLabel ? label.x : label.x + label.width;
+        const nudge = NODE_LABEL.height / 4;
+        const leave = [
+          { x: cardX, y: center(from).y - nudge },
+          { x: labelX, y: middle - nudge },
+        ];
+        const enter = [
+          { x: labelX, y: middle + nudge },
+          { x: cardX, y: center(to).y + nudge },
+        ];
+        return [link.id, { path: `${straightPath(leave)} ${straightPath(enter)}`, label }] as const;
+      }
+      const [left, right] = from.x < to.x ? [from, to] : [to, from];
+      const intoLabel = [
+        { x: left.x + left.width, y: center(left).y },
+        { x: label.x, y: middle },
       ];
-      const entersSameSide = from.x === to.x;
-      const nudge = entersSameSide ? NODE_LABEL.height / 4 : 0;
-      return [
-        link.id,
-        {
-          path: `M ${start.x} ${start.y - nudge} L ${labelStart.x} ${labelStart.y - nudge} M ${labelEnd.x} ${labelEnd.y + nudge} L ${end.x} ${end.y + nudge}`,
-          label,
-        },
-      ] as const;
+      const labelEnd = { x: label.x + label.width, y: middle };
+      const outOfLabel = [labelEnd];
+      const end = { x: right.x, y: center(right).y };
+      for (let column = gap + 1; columnX(column) < right.x; column += 1) {
+        outOfLabel.push(...passColumn(column, outOfLabel.at(-1)!, end));
+      }
+      outOfLabel.push(end);
+      const legs =
+        left === from ? [intoLabel, outOfLabel] : [outOfLabel.reverse(), intoLabel.reverse()];
+      return [link.id, { path: legs.map(straightPath).join(" "), label }] as const;
     }),
   );
   return { bounds: boundsOf({ groups, cards, links }), groups, cards, links };
+}
+
+const straightPath = (points: ReadonlyArray<Point>) =>
+  points.map(({ x, y }, index) => `${index === 0 ? "M" : "L"} ${x} ${y}`).join(" ");
+
+const LINK_SPACING = 6;
+
+function passBetweenCards(
+  columns: ReadonlyArray<{ readonly x: number; readonly boxes: ReadonlyArray<GuideMapBox> }>,
+) {
+  const linksThrough = new Map<string, number>();
+  return (column: number, from: Point, to: Point): ReadonlyArray<Point> => {
+    const { x, boxes } = columns[column]!;
+    const sorted = [...boxes].sort((a, b) => a.y - b.y);
+    const openings = [
+      sorted[0]!.y - NODE.gapY / 2,
+      ...sorted.flatMap((box, index) => {
+        const bottom = box.y + box.height;
+        const next = sorted[index + 1];
+        if (next === undefined) return [bottom + NODE.gapY / 2];
+        return next.y - bottom < NODE.gapY ? [] : [(bottom + next.y) / 2];
+      }),
+    ];
+    const straightAt = from.y + ((to.y - from.y) * (x + NODE.width / 2 - from.x)) / (to.x - from.x);
+    const opening = openings.reduce((best, candidate) =>
+      Math.abs(candidate - straightAt) < Math.abs(best - straightAt) ? candidate : best,
+    );
+    const key = `${column}:${opening}`;
+    const before = linksThrough.get(key) ?? 0;
+    linksThrough.set(key, before + 1);
+    const y = opening + ([0, -1, 1, -2, 2][before % 5] ?? 0) * LINK_SPACING;
+    return [
+      { x, y },
+      { x: x + NODE.width, y },
+    ];
+  };
 }
