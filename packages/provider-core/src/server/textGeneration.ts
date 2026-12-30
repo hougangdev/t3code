@@ -7,6 +7,7 @@ import type {
   PullRequestReviewGuideBlastRadius,
   PullRequestReviewGuideCitation,
   PullRequestReviewGuideFileReview,
+  PullRequestReviewGuidePart,
 } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { BranchNamingOptions } from "@t3tools/contracts/settings";
 import type * as Duration from "effect/Duration";
@@ -95,6 +96,7 @@ export interface ReviewGuideStackLayer {
 }
 
 export interface ReviewGuideGenerationInput {
+  part: PullRequestReviewGuidePart;
   /** A scratch checkout of the pull request's head. */
   cwd: string;
   /** The project folder the checkout was made from; the user's own relative paths resolve here. */
@@ -161,5 +163,5 @@ export interface ProviderTextGeneration {
 
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,
-  ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
+  ) => Effect.Effect<Partial<ReviewGuideGenerationResult>, TextGenerationError>;
 }

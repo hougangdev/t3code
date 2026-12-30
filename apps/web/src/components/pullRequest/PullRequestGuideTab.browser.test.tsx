@@ -434,7 +434,7 @@ it("says which file to read first and why, then opens it at the line to start fr
         signals: [
           { kind: "auth", note: "" },
           { kind: "public-api", note: "" },
-          { kind: "shared", note: "14 callers" },
+          { kind: "shared", note: "14" },
         ],
         lines: [{ line: 3, label: "the wait" }],
         question: "Which caller cannot wait?",
@@ -475,7 +475,7 @@ it("says which file to read first and why, then opens it at the line to start fr
   await expect.element(readFirst.getByText("Read closely, score 7")).toBeInTheDocument();
   await expect
     .element(readFirst.getByRole("list", { name: "Why this score" }))
-    .toHaveTextContent("Sign-in or security+3Used by other code+2Many callers14 callers+2");
+    .toHaveTextContent("Sign-in or security+3Used by other code+2Used by many files14+2");
   await expect.element(readFirst.getByText("1 to skim · 1 test · 1 generated")).toBeVisible();
   await userEvent.click(readFirst.getByRole("button", { name: "Ask an agent" }));
   expect(onAskAboutGuide).toHaveBeenCalledExactlyOnceWith(
@@ -552,4 +552,50 @@ it("says what an unfinished review is missing, on the review and on the missing 
   await expect
     .element(screen.getByText("This change does not add, remove or rewire any part of the system."))
     .toBeVisible();
+});
+
+it("shows which parts of a running review are done", async () => {
+  vi.mocked(useReviewGuideWriter).mockReturnValue({
+    query: { isPending: false, error: null } as never,
+    data: {
+      guide: null,
+      run: {
+        _tag: "Running",
+        headSha: "head",
+        startedAt: "2026-11-07T00:00:00.000Z",
+        finishedParts: ["architecture", "file-reviews"],
+      },
+      currentHeadSha: "head",
+    },
+    running: true,
+    canWrite: true,
+    write: async () => {},
+  });
+  await using screen = await render(
+    <PullRequestGuideTab
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ ...reference, number: 7 }}
+      title="Test pull request"
+      workspaceRoot="/workspace"
+      active
+      getShortcutContext={getShortcutContext}
+      changes={{ additions: 12, deletions: 3, changedFiles: 2 }}
+      viewedFiles={false}
+      canComment={false}
+      rangeComments={false}
+      completionScope={null}
+      onAskAboutLines={null}
+      onAskAboutGuide={null}
+      onFinishReview={null}
+      onOpenFile={() => {}}
+    />,
+  );
+  const progress = screen.getByRole("list", { name: "Lighthouse progress" });
+  await expect.element(progress).toBeVisible();
+  const isDone = (name: string) =>
+    progress.getByRole("listitem").filter({ hasText: name }).getByLabelText("Done").elements()
+      .length === 1;
+  expect(
+    ["Layers", "Files to read first", "Blast radius", "Architecture impact"].map(isDone),
+  ).toEqual([false, true, false, true]);
 });

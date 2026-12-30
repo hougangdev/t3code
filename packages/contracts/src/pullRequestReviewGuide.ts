@@ -142,12 +142,17 @@ export const PullRequestReviewGuideFileReview = Schema.Struct({
 });
 export type PullRequestReviewGuideFileReview = typeof PullRequestReviewGuideFileReview.Type;
 
-export const PullRequestReviewGuideSection = Schema.Literals([
-  "overview",
+export const PullRequestReviewGuidePart = Schema.Literals([
   "layers",
   "file-reviews",
   "blast-radius",
   "architecture",
+]);
+export type PullRequestReviewGuidePart = typeof PullRequestReviewGuidePart.Type;
+
+export const PullRequestReviewGuideSection = Schema.Literals([
+  "overview",
+  ...PullRequestReviewGuidePart.literals,
 ]);
 export type PullRequestReviewGuideSection = typeof PullRequestReviewGuideSection.Type;
 
@@ -174,6 +179,7 @@ export const PullRequestReviewGuideRun = Schema.Union([
   Schema.TaggedStruct("Running", {
     headSha: TrimmedNonEmptyString,
     startedAt: IsoDateTime,
+    finishedParts: Schema.optionalKey(Schema.Array(PullRequestReviewGuidePart)),
   }),
   Schema.TaggedStruct("Failed", {
     headSha: TrimmedNonEmptyString,

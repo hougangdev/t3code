@@ -1,13 +1,17 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import type { PullRequestReviewGuideIncomplete } from "@t3tools/contracts/pullRequestReviewGuide";
+import {
+  type PullRequestReviewGuideIncomplete,
+  PullRequestReviewGuidePart,
+} from "@t3tools/contracts/pullRequestReviewGuide";
 import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import { Link } from "@tanstack/react-router";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
-import { TowerControlIcon, TriangleAlertIcon } from "lucide-react";
+import { CheckIcon, TowerControlIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
 
 import type { ShortcutMatchContext } from "~/keybindings";
+import { cn } from "~/lib/utils";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
@@ -94,6 +98,7 @@ export function PullRequestGuideTab({
           onAskAgent: onAskAboutLines,
         };
   const { guide, stale, failure } = reviewGuideState(data);
+  const finishedParts = data?.run?._tag === "Running" ? (data.run.finishedParts ?? []) : [];
   const tourShown = active && guide !== null;
   const reportTourShown = useEffectEvent(() => onTourShown?.());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the parent once the loaded guide tour is on screen, which data arrival can cause
@@ -142,7 +147,7 @@ export function PullRequestGuideTab({
         <p className="max-w-md text-xs text-muted-foreground">
           {running ? (
             (query.error ??
-            gt`A large change takes a few minutes. You can leave; you will be told when it is ready.`)
+            gt`Four agents each write one part. You can leave; you will be told when it is ready.`)
           ) : failure === null ? (
             (query.error ??
             gt`An agent reads the change and lays it out for review: what to read in which order, what it could break, and how it changes the architecture.`)
@@ -153,7 +158,11 @@ export function PullRequestGuideTab({
             </T>
           )}
         </p>
-        {writeButton(failure === null ? gt`Run Lighthouse` : gt`Try again`, "sm")}
+        {running ? (
+          <RunProgress finishedParts={finishedParts} />
+        ) : (
+          writeButton(failure === null ? gt`Run Lighthouse` : gt`Try again`, "sm")
+        )}
         {failure === null || running ? null : <FailureDetails detail={failure} />}
       </div>
     );
@@ -165,7 +174,10 @@ export function PullRequestGuideTab({
         {running ? <Spinner /> : <TriangleAlertIcon />}
         <AlertDescription>
           {running ? (
-            gt`Lighthouse is reading the latest change. You will be told when it is ready.`
+            <>
+              <p>{gt`Lighthouse is reading the latest change. You will be told when it is ready.`}</p>
+              <RunProgress finishedParts={finishedParts} />
+            </>
           ) : (
             <>
               {failure !== null ? (
@@ -246,6 +258,42 @@ export function PullRequestGuideTab({
         onOpenFile={onOpenFile}
       />
     </GuideProseContext>
+  );
+}
+
+const PART_LABELS = {
+  layers: msg("Layers"),
+  "file-reviews": msg("Files to read first"),
+  "blast-radius": GUIDE_VIEW_LABELS["blast-radius"].label,
+  architecture: GUIDE_VIEW_LABELS.architecture.label,
+};
+
+function RunProgress({
+  finishedParts,
+}: {
+  finishedParts: ReadonlyArray<PullRequestReviewGuidePart>;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  return (
+    <ul
+      aria-label={gt`Lighthouse progress`}
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
+    >
+      {PullRequestReviewGuidePart.literals.map((part) => {
+        const finished = finishedParts.includes(part);
+        return (
+          <li key={part} className={cn("flex items-center gap-1.5", finished && "text-foreground")}>
+            {finished ? (
+              <CheckIcon aria-label={gt`Done`} className="size-3.5 text-success-foreground" />
+            ) : (
+              <Spinner className="size-3.5" />
+            )}
+            {resolve(PART_LABELS[part])}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

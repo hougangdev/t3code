@@ -13,7 +13,12 @@ import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { PullRequestActivity, PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestReviewGuideIncomplete,
+  PullRequestReviewGuidePart,
+} from "@t3tools/contracts/pullRequestReviewGuide";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { ReviewGuideGenerationResult } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import type {
   ProviderChangeRequestDetail,
@@ -504,60 +509,135 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
     notes: [],
     questions: [],
   });
-  const finished = Effect.succeed({
+  type Answer = Effect.Effect<Partial<ReviewGuideGenerationResult>, TextGenerationError>;
+  const finished: Answer = Effect.succeed({
     stops: [layerOf("Add the feature", [{ path: "feature.txt" }])],
   });
-  const unfinished = Effect.succeed({ stops: [layerOf("Start the feature", [])] });
-  const failed = Effect.fail(
+  const unfinished: Answer = Effect.succeed({ stops: [layerOf("Start the feature", [])] });
+  const failed: Answer = Effect.fail(
     new TextGenerationError({
       operation: "generateReviewGuide",
       detail: "The agent did not answer.",
     }),
   );
-  const nothingPlaced = { sections: [], unplacedFiles: 1 };
+  const maps: Record<Exclude<PullRequestReviewGuidePart, "layers">, Answer> = {
+    "file-reviews": Effect.succeed({ fileReviews: [] }),
+    "blast-radius": Effect.succeed({ blastRadius: null }),
+    architecture: Effect.succeed({ architecture: null }),
+  };
 
-  it.effect.each([
+  it.effect.each<{
+    readonly outcome: string;
+    readonly answers: Partial<Record<PullRequestReviewGuidePart, ReadonlyArray<Answer>>>;
+    readonly title: string;
+    readonly incomplete: PullRequestReviewGuideIncomplete | undefined;
+  }>([
     {
-      retry: "finishes",
-      answers: [unfinished, finished],
+      outcome: "keeps a finished rerun of the layers",
+      answers: { layers: [unfinished, finished] },
       title: "Add the feature",
       incomplete: undefined,
     },
     {
-      retry: "is unfinished too",
-      answers: [unfinished, unfinished],
+      outcome: "keeps the first layers when the rerun is unfinished too",
+      answers: { layers: [unfinished, unfinished] },
       title: "Start the feature",
-      incomplete: nothingPlaced,
+      incomplete: { sections: [], unplacedFiles: 1 },
     },
     {
-      retry: "fails",
-      answers: [unfinished, failed],
+      outcome: "keeps the first layers when the rerun fails",
+      answers: { layers: [unfinished, failed] },
       title: "Start the feature",
-      incomplete: nothingPlaced,
+      incomplete: { sections: [], unplacedFiles: 1 },
     },
     {
-      retry: "is not needed",
-      answers: [finished],
+      outcome: "reruns nothing when every part is finished",
+      answers: { layers: [finished] },
       title: "Add the feature",
       incomplete: undefined,
     },
-  ])("generates an unfinished guide once more: retry $retry", ({ answers, title, incomplete }) =>
+    {
+      outcome: "reruns only the map that failed",
+      answers: { layers: [finished], "blast-radius": [failed, maps["blast-radius"]] },
+      title: "Add the feature",
+      incomplete: undefined,
+    },
+    {
+      outcome: "keeps the layers when a map fails twice",
+      answers: { layers: [finished], architecture: [failed, failed] },
+      title: "Add the feature",
+      incomplete: { sections: ["architecture"], unplacedFiles: 0 },
+    },
+  ])("$outcome", ({ answers, title, incomplete }) =>
     Effect.gen(function* () {
       const repositories = yield* makeRepositories;
       const stored = yield* Deferred.make<void>();
-      let calls = 0;
+      const answersOf: Record<PullRequestReviewGuidePart, ReadonlyArray<Answer>> = {
+        layers: [],
+        "file-reviews": [maps["file-reviews"]],
+        "blast-radius": [maps["blast-radius"]],
+        architecture: [maps.architecture],
+        ...answers,
+      };
+      const calls: Array<PullRequestReviewGuidePart> = [];
       const service = yield* makeService({
         ...repositories,
         stored,
-        generate: () => Effect.suspend(() => answers[calls++] ?? Effect.die("One run too many")),
+        generate: ({ part }) =>
+          Effect.suspend(() => {
+            const answer = answersOf[part][calls.filter((call) => call === part).length];
+            calls.push(part);
+            return answer ?? Effect.die("One run too many");
+          }),
       });
       const runs = yield* watchRuns;
       yield* runs.generate(service, reference);
       const result = yield* runs.settled(service, reference);
       assert.isNull(result.run, JSON.stringify(result.run));
-      assert.strictEqual(calls, answers.length);
+      assert.strictEqual(calls.length, Object.values(answersOf).flat().length);
       assert.strictEqual(result.guide?.stops[0]?.title, title);
       assert.deepStrictEqual(result.guide?.incomplete, incomplete);
+    }),
+  );
+
+  it.effect("writes the parts at the same time and reports each one as it finishes", () =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const stored = yield* Deferred.make<void>();
+      const started = yield* Queue.unbounded<PullRequestReviewGuidePart>();
+      const layersMayFinish = yield* Deferred.make<void>();
+      const service = yield* makeService({
+        ...repositories,
+        stored,
+        generate: ({ part }) =>
+          Queue.offer(started, part).pipe(
+            Effect.andThen(
+              part === "layers"
+                ? Deferred.await(layersMayFinish).pipe(Effect.andThen(finished))
+                : maps[part],
+            ),
+          ),
+      });
+      const runs = yield* watchRuns;
+      yield* runs.generate(service, reference);
+      assert.sameMembers(yield* Queue.takeN(started, 4), [
+        "layers",
+        "file-reviews",
+        "blast-radius",
+        "architecture",
+      ]);
+      const { run } = yield* service.get(reference).pipe(
+        Effect.repeat({
+          until: ({ run }) => run?._tag === "Running" && run.finishedParts?.length === 3,
+        }),
+      );
+      assert.sameMembers(run?._tag === "Running" ? [...(run.finishedParts ?? [])] : [], [
+        "file-reviews",
+        "blast-radius",
+        "architecture",
+      ]);
+      yield* Deferred.succeed(layersMayFinish, undefined);
+      assert.isNull((yield* runs.settled(service, reference)).run);
     }),
   );
 

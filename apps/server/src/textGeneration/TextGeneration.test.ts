@@ -339,6 +339,7 @@ it.effect.each(["openrouter", "opencode"] as const)(
           ),
         );
       const input = {
+        part: "layers" as const,
         cwd: "/tmp",
         projectCwd: "/tmp",
         number: 1,
