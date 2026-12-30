@@ -936,6 +936,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "save-pr-visual-changes": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Saved before and after pictures`,
+                other: part`Saved before and after pictures ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to save before and after pictures`,
+                other: part`Tried to save before and after pictures ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "list-issues": {
       const count = selected.length;
       label = done

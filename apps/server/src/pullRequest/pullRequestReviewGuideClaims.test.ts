@@ -107,6 +107,31 @@ it("corrects a part or connection wrongly shown as new", () => {
   ]);
 });
 
+it("drops a place that looks the same as before, and says so when none is left", () => {
+  const place = (id: string) => ({
+    id,
+    name: `${id} page`,
+    kind: "Web page",
+    status: "changed" as const,
+    summary: `${id} shows a badge`,
+    howToOpen: "",
+    paths: [],
+  });
+  const places: Answer = {
+    visualChanges: { reason: "", places: [place("members"), place("billing")] },
+  };
+  const members = wrong(idOf(places, "members shows"), null);
+  const billing = wrong(idOf(places, "billing shows"), null);
+  expect(withoutWrongClaims(places, [members]).visualChanges).toEqual({
+    reason: "",
+    places: [place("billing")],
+  });
+  expect(withoutWrongClaims(places, [members, billing]).visualChanges).toEqual({
+    reason: "The places first thought to change look the same as before.",
+    places: [],
+  });
+});
+
 it("keeps a part whose only connection points nowhere when nothing was wrong", () => {
   const dangling: Answer = {
     blastRadius: {

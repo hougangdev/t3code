@@ -78,6 +78,8 @@ export function GuideLayer({
   onAllFilesViewed,
   onNext,
   onOpenStop,
+  visualChangeCount,
+  onOpenVisualChanges,
   onAsk,
   onFinish,
   onOpenFile,
@@ -100,6 +102,8 @@ export function GuideLayer({
   onAllFilesViewed: () => void;
   onNext: () => void;
   onOpenStop: (stopNumber: number) => void;
+  visualChangeCount: number;
+  onOpenVisualChanges: () => void;
   onAsk: ((question: string, lines?: LayerSummary) => void) | null;
   onFinish: (() => void) | null;
   onOpenFile: (path: string) => void;
@@ -316,6 +320,8 @@ export function GuideLayer({
           onShowLines={showLines}
           onComment={commenting?.canComment === true && !stale ? startComment : null}
           onRemoveComment={(commentId) => commenting?.onRemove(commentId)}
+          visualChangeCount={visualChangeCount}
+          onOpenVisualChanges={onOpenVisualChanges}
           onAsk={onAsk}
         />
       </aside>

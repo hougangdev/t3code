@@ -73,6 +73,7 @@ export type T3McpToolSummaryAction =
   | "unwatch-pr"
   | "write-pr-guides"
   | "read-pr-guide"
+  | "save-pr-visual-changes"
   | "list-issues"
   | "read-issue"
   | "create-issue"
@@ -180,6 +181,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
   read_pull_request_guide: tool(
     ["Read", "Reading", "Read", "a review guide"],
     "read-pr-guide",
+    "pull-request",
+  ),
+  save_pull_request_visual_changes: tool(
+    ["Save", "Saving", "Saved", "before and after pictures"],
+    "save-pr-visual-changes",
     "pull-request",
   ),
   list_issues: tool(["List", "Listing", "Listed", "issues"], "list-issues"),

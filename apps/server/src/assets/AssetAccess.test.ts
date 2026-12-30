@@ -42,6 +42,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { makeVisualCheckFiles } from "../pullRequest/pullRequestVisualCheckFiles.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -63,6 +64,7 @@ import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { PNG } from "pngjs";
 
 const decodeCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
 const decodeCreateUrlResult = Schema.decodeEffect(AssetCreateUrlResult);
@@ -1416,6 +1418,54 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           expect(yield* resolveAsset(tampered, suffix.slice(separator + 1))).toBeNull();
         }
       }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("serves the pictures of a pull request's visual changes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const folder = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pictures-" });
+      const picture = (name: string, shade: number) => {
+        const png = new PNG({ width: 600, height: 400 });
+        png.data.fill(255);
+        png.data.fill(shade, 100 * 600 * 4, 120 * 600 * 4);
+        const path = `${folder}/${name}`;
+        return fileSystem.writeFile(path, PNG.sync.write(png)).pipe(Effect.as(path));
+      };
+      const visualChecks = yield* makeVisualCheckFiles;
+      const { check } = yield* visualChecks.save(
+        { host: "github.com", repository: "owner/repo", number: 1 },
+        {
+          headSha: "head",
+          compared: ["Members page"],
+          notOpened: [],
+          changes: [
+            {
+              title: "The row is darker",
+              placeIds: [],
+              paths: [],
+              alsoOn: [],
+              before: { note: "light", path: yield* picture("before.png", 200) },
+              after: { note: "dark", path: yield* picture("after.png", 50) },
+            },
+          ],
+        },
+        folder,
+      );
+      const after = check.changes[0]?.after;
+      if (after?._tag !== "Picture") throw new Error("Expected a picture");
+      const { relativeUrl } = yield* issueAssetUrl({
+        resource: { _tag: "attachment", attachmentId: after.attachmentId },
+      });
+      const [token = "", name = ""] = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/");
+      const asset = yield* resolveAsset(token, name);
+      if (asset?.kind !== "file") throw new Error("Expected a picture file");
+      const response = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
+      expect(response.headers.get("content-type")).toBe("image/png");
+      const served = PNG.sync.read(
+        Buffer.from(yield* Effect.promise(() => response.arrayBuffer())),
+      );
+      expect([served.width, served.height]).toEqual([after.width, after.height]);
     }).pipe(Effect.provide(layerTest)),
   );
 

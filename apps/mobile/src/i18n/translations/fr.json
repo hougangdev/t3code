@@ -3367,6 +3367,8 @@
   "b0207a2c1cec365b": [["count", "plural", { "one": ["Tentative d’arrêt du suivi de ", ["count"], " pull request"], "other": ["Tentative d’arrêt du suivi de ", ["count"], " pull requests"] }]],
   "d5a3e620a8c7c609": [["count", "plural", { "one": [["count"], " guide de revue lu"], "other": [["count"], " guides de revue lus"] }]],
   "3afa63f7ab9be83c": [["count", "plural", { "one": ["Tentative de lecture de ", ["count"], " guide de revue"], "other": ["Tentative de lecture de ", ["count"], " guides de revue"] }]],
+  "2efce5cdb1629590": [["count", "plural", { "one": "Saved before and after pictures", "other": ["Saved before and after pictures ", ["count"], " times"] }]],
+  "9964236d44543acc": [["count", "plural", { "one": "Tried to save before and after pictures", "other": ["Tried to save before and after pictures ", ["count"], " times"] }]],
   "6ae4859c99e1fee6": [["count", "plural", { "one": ["Tickets listés ", ["count"], " fois"], "other": ["Tickets listés ", ["count"], " fois"] }]],
   "9e3d155e5b7ce987": [["count", "plural", { "one": ["Tentative de lister les tickets ", ["count"], " fois"], "other": ["Tentative de lister les tickets ", ["count"], " fois"] }]],
   "684b8803fe7b6818": [["count", "plural", { "one": [["count"], " ticket lu"], "other": [["count"], " tickets lus"] }]],

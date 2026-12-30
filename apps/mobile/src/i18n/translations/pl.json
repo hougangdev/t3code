@@ -3482,6 +3482,8 @@
   "3afa63f7ab9be83c": [
     ["count", "plural", { "few": ["Próbowano przeczytać ", ["count"], " przewodniki przeglądu"], "many": ["Próbowano przeczytać ", ["count"], " przewodników przeglądu"], "one": ["Próbowano przeczytać ", ["count"], " przewodnik przeglądu"], "other": ["Próbowano przeczytać ", ["count"], " przewodników przeglądu"] }]
   ],
+  "2efce5cdb1629590": [["count", "plural", { "one": "Saved before and after pictures", "other": ["Saved before and after pictures ", ["count"], " times"] }]],
+  "9964236d44543acc": [["count", "plural", { "one": "Tried to save before and after pictures", "other": ["Tried to save before and after pictures ", ["count"], " times"] }]],
   "6ae4859c99e1fee6": [["count", "plural", { "few": ["Wypisano zgłoszenia ", ["count"], " razy"], "many": ["Wypisano zgłoszenia ", ["count"], " razy"], "one": ["Wypisano zgłoszenia ", ["count"], " raz"], "other": ["Wypisano zgłoszenia ", ["count"], " razy"] }]],
   "9e3d155e5b7ce987": [["count", "plural", { "few": ["Próbowano wypisać zgłoszenia ", ["count"], " razy"], "many": ["Próbowano wypisać zgłoszenia ", ["count"], " razy"], "one": ["Próbowano wypisać zgłoszenia ", ["count"], " raz"], "other": ["Próbowano wypisać zgłoszenia ", ["count"], " razy"] }]],
   "684b8803fe7b6818": [["count", "plural", { "few": ["Przeczytano ", ["count"], " zgłoszenia"], "many": ["Przeczytano ", ["count"], " zgłoszeń"], "one": ["Przeczytano ", ["count"], " zgłoszenie"], "other": ["Przeczytano ", ["count"], " zgłoszeń"] }]],

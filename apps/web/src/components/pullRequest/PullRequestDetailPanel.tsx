@@ -91,6 +91,7 @@ import {
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
+import type { PullRequestReviewGuideVisualChanges } from "@t3tools/contracts/pullRequestReviewGuide";
 import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestThreadLinks } from "./PullRequestThreadLinks";
 import { vcsEnvironment } from "~/state/vcs";
@@ -143,6 +144,7 @@ import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 import {
   buildAddSelectionToAgentHandoff,
   buildAskAboutGuideHandoff,
+  buildVisualChangesHandoff,
   type GuideQuestionSubject,
   buildAskAboutPullRequestHandoff,
   buildExplainPullRequestHandoff,
@@ -1446,6 +1448,24 @@ export function PullRequestDetailPanel({
     );
   };
 
+  const askForPictures = (places: PullRequestReviewGuideVisualChanges["places"]) => {
+    if (!detail) return;
+    void startAsk(
+      "visual-changes",
+      buildVisualChangesHandoff({
+        number: detail.number,
+        title: detail.title,
+        url: detail.url,
+        headBranch: detail.headBranch,
+        baseBranch: detail.baseBranch,
+        state: detail.state,
+        isDraft: detail.isDraft,
+        places,
+      }),
+      { keepGuide: true },
+    );
+  };
+
   const addSelectionToAgent = (
     selection: PullRequestAgentSelectionInput,
     options?: { readonly keepGuide?: boolean },
@@ -2490,6 +2510,7 @@ export function PullRequestDetailPanel({
                     addSelectionToAgent({ comment, request }, { keepGuide: true })
                   }
                   onAskAboutGuide={askAboutGuide}
+                  onAskForPictures={askForPictures}
                   onFinishReview={
                     detail.capabilities.review.verdicts.some((verdict) =>
                       detail.viewerPermissions.verdicts.includes(verdict),

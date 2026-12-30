@@ -3361,6 +3361,8 @@
   "b0207a2c1cec365b": [["count", "plural", { "one": ["Tried to stop watching ", ["count"], " pull request"], "other": ["Tried to stop watching ", ["count"], " pull requests"] }]],
   "d5a3e620a8c7c609": [["count", "plural", { "one": ["Read ", ["count"], " review guide"], "other": ["Read ", ["count"], " review guides"] }]],
   "3afa63f7ab9be83c": [["count", "plural", { "one": ["Tried to read ", ["count"], " review guide"], "other": ["Tried to read ", ["count"], " review guides"] }]],
+  "2efce5cdb1629590": [["count", "plural", { "one": "Saved before and after pictures", "other": ["Saved before and after pictures ", ["count"], " times"] }]],
+  "9964236d44543acc": [["count", "plural", { "one": "Tried to save before and after pictures", "other": ["Tried to save before and after pictures ", ["count"], " times"] }]],
   "6ae4859c99e1fee6": [["count", "plural", { "one": ["Listed issues ", ["count"], " time"], "other": ["Listed issues ", ["count"], " times"] }]],
   "9e3d155e5b7ce987": [["count", "plural", { "one": ["Tried to list issues ", ["count"], " time"], "other": ["Tried to list issues ", ["count"], " times"] }]],
   "684b8803fe7b6818": [["count", "plural", { "one": ["Read ", ["count"], " issue"], "other": ["Read ", ["count"], " issues"] }]],

@@ -197,6 +197,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const realWorkspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
+  const readableFolders = yield* Ref.make<ReadonlyArray<string | null>>([]);
   const syncRequests = yield* Ref.make<ReadonlyArray<number>>([]);
   const thread = options.thread ?? makeThread([]);
   const project = options.project ?? makeProject();
@@ -250,6 +251,11 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
               },
               started: true,
             }),
+          ),
+        saveVisualCheck: (input, _, readableFolder) =>
+          Ref.update(readableFolders, (recorded) => [...recorded, readableFolder]).pipe(
+            Effect.andThen(Ref.update(guideRequests, (recorded) => [...recorded, input])),
+            Effect.as({ ...NO_GUIDE, currentHeadSha: "b".repeat(40), mostlyDifferent: [] }),
           ),
       }),
     ),
@@ -356,7 +362,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       ),
       Effect.provide(layerDependencies),
     );
-  return { commands, guideRequests, syncRequests, call };
+  return { commands, guideRequests, readableFolders, syncRequests, call };
 });
 
 it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
@@ -1363,6 +1369,30 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(guides).toMatchObject([{ outcome: "failed", detail: unlink.message }]);
         expect(yield* Ref.get(harness.commands)).toEqual([]);
         expect(yield* Ref.get(harness.guideRequests)).toEqual([]);
+      }),
+    );
+
+    it.effect("reads pictures from anywhere only for a full-access thread", () =>
+      Effect.gen(function* () {
+        const save = {
+          headSha: "a".repeat(40),
+          compared: ["Members page"],
+          notOpened: [],
+          changes: [],
+        };
+        for (const [runtimeMode, folder] of [
+          ["full-access", null],
+          ["approval-required", "/work/checkout"],
+        ] as const) {
+          const harness = yield* makeHarness({
+            thread: { ...branchThread, runtimeMode, worktreePath: "/work/checkout" },
+          });
+          expect(yield* harness.call("save_pull_request_visual_changes", save)).toMatchObject({
+            number: 42,
+            stale: true,
+          });
+          expect(yield* Ref.get(harness.readableFolders)).toEqual([folder]);
+        }
       }),
     );
 

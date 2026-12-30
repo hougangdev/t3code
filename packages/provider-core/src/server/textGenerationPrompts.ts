@@ -291,6 +291,22 @@ const REVIEW_GUIDE_PART_SCHEMAS = {
       }),
     ),
   }),
+  "visual-changes": Schema.Struct({
+    visualChanges: Schema.Struct({
+      reason: Schema.String,
+      places: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          name: Schema.String,
+          kind: Schema.String,
+          status: Schema.Literals(["added", "changed", "removed"]),
+          summary: Schema.String,
+          howToOpen: Schema.String,
+          paths: Schema.Array(Schema.String),
+        }),
+      ),
+    }),
+  }),
   architecture: Schema.Struct({
     architecture: Schema.NullOr(
       Schema.Struct({
@@ -443,6 +459,18 @@ function reviewGuidePartInstructions(part: PullRequestReviewGuidePart, range: st
           "- callers: the paths of other files, tests left out, that use the exports this diff changes, at most 20. Search for them and list only files you saw in the results. Leave out files that use only unchanged exports. [] when there are none.",
           "- lines: the 1 to 3 changed new-side lines to start from, as {line, label}, where label is two to five words. Point at the lines that hold the decision behind the strongest signal. [] when only removed lines matter.",
           '- question: the one thing worth asking while reading this file, specific to this diff and answerable from code, such as which caller still relies on a removed default. Not a confirmed bug and not a request. "" when nothing is worth asking.',
+        ],
+      };
+    case "visual-changes":
+      return {
+        keys: "visualChanges",
+        instructions: [
+          "visualChanges: what a person would see differently once this change lands, as {reason, places}. Someone takes before and after pictures from this list, in any kind of project. A place is one thing a person looks at: a web page, a mobile or desktop screen, an editor panel, what a command prints in a terminal, an email, a PDF, a chart, a generated docs page, a game scene. These are not places: an API response, a log for operators, a stored record, a config file, a test, the source text of a file, a sentence in a document whose whole edit is already readable in the diff, or a page of the service that hosts the code, such as the labels an automation sets on a pull request.",
+          "- Judge by what ends up drawn or printed, never by file names or the framework. A backend change can alter an email or a number on a page, and a component file can change without drawing anything new. For each changed value, style, template, text or component, follow it to where a person sees it, and check that it is reachable: not behind a flag that is off, not unused.",
+          "- places: at most 12, the most visible difference first, [] when nobody sees anything different. When one shared part changes many places, give the one or two where it is easiest to see and say in summary where else it shows. Each is {id, name, kind, status, summary, howToOpen, paths}.",
+          '- name is what a user would call it ("Members page", "`acme list` output"). kind is one or two words ("Web page", "Terminal output", "Email"). status is added for a place that did not exist, removed for one that is gone, changed otherwise.',
+          "- summary: one short sentence on what looks different there, before and after, and in which state or with which data it shows. howToOpen: one phrase on how to get there, such as a route, a command or the event that sends it. paths: the changed files that cause it.",
+          '- reason: when places is [], one short sentence on why there is nothing to see ("Only changes how failed jobs are retried on the server."). Otherwise "".',
         ],
       };
     case "architecture":

@@ -3367,6 +3367,8 @@
   "b0207a2c1cec365b": [["count", "plural", { "one": ["Intentó dejar de seguir ", ["count"], " pull request"], "other": ["Intentó dejar de seguir ", ["count"], " pull requests"] }]],
   "d5a3e620a8c7c609": [["count", "plural", { "one": ["Leyó ", ["count"], " guía de revisión"], "other": ["Leyó ", ["count"], " guías de revisión"] }]],
   "3afa63f7ab9be83c": [["count", "plural", { "one": ["Intentó leer ", ["count"], " guía de revisión"], "other": ["Intentó leer ", ["count"], " guías de revisión"] }]],
+  "2efce5cdb1629590": [["count", "plural", { "one": "Saved before and after pictures", "other": ["Saved before and after pictures ", ["count"], " times"] }]],
+  "9964236d44543acc": [["count", "plural", { "one": "Tried to save before and after pictures", "other": ["Tried to save before and after pictures ", ["count"], " times"] }]],
   "6ae4859c99e1fee6": [["count", "plural", { "one": ["Listó issues ", ["count"], " vez"], "other": ["Listó issues ", ["count"], " veces"] }]],
   "9e3d155e5b7ce987": [["count", "plural", { "one": ["Intentó listar issues ", ["count"], " vez"], "other": ["Intentó listar issues ", ["count"], " veces"] }]],
   "684b8803fe7b6818": [["count", "plural", { "one": ["Leyó ", ["count"], " issue"], "other": ["Leyó ", ["count"], " issues"] }]],

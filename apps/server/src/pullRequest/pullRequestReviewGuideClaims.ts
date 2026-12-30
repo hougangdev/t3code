@@ -40,6 +40,7 @@ export function claimsIn({
   fileReviews,
   blastRadius,
   architecture,
+  visualChanges,
 }: GuideAnswer): ReviewGuideClaims {
   return Object.fromEntries([
     ...(fileReviews ?? []).flatMap(({ path, change, signals }) => [
@@ -52,6 +53,7 @@ export function claimsIn({
       .filter(({ status }) => status !== "unchanged")
       .map(({ id, systemId: _, ...component }) => [itemId(id), component]),
     ...connectionClaims(architecture?.links ?? [], architecture?.components ?? []),
+    ...uniqueById(visualChanges?.places ?? []).map(({ id, ...place }) => [itemId(id), place]),
   ]);
 }
 
@@ -133,7 +135,7 @@ export function withoutWrongClaims(
       links: keptLinks,
     };
   };
-  const { fileReviews, blastRadius, architecture } = answer;
+  const { fileReviews, blastRadius, architecture, visualChanges } = answer;
   const correctedBlastRadius =
     blastRadius &&
     correctItems(blastRadius.nodes, blastRadius.links, ({ role }) =>
@@ -146,6 +148,7 @@ export function withoutWrongClaims(
       architecture.links,
       ({ status }) => status !== "unchanged",
     );
+  const correctedPlaces = visualChanges && correctItems(visualChanges.places, [], () => true).items;
   return {
     ...answer,
     ...(fileReviews && { fileReviews: fileReviews.map(correctFile) }),
@@ -158,6 +161,16 @@ export function withoutWrongClaims(
           ...architecture,
           components: correctedArchitecture.items,
           links: correctedArchitecture.links,
+        },
+      }),
+    ...(visualChanges &&
+      correctedPlaces && {
+        visualChanges: {
+          reason:
+            correctedPlaces.length === 0 && visualChanges.places.length > 0
+              ? "The places first thought to change look the same as before."
+              : visualChanges.reason,
+          places: correctedPlaces,
         },
       }),
   };

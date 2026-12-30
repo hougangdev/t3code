@@ -5,19 +5,60 @@ import type {
   PullRequestReviewGuideChangeStatus,
   PullRequestReviewGuideCitation,
   PullRequestReviewGuideStop,
+  PullRequestReviewGuideVisualChanges,
+  PullRequestVisualCheck,
 } from "@t3tools/contracts/pullRequestReviewGuide";
 import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { stepTourPosition, stopFilePaths } from "./reviewGuideTour.ts";
 
-export type GuideView = "overview" | "blast-radius" | "architecture" | number;
+export type GuideView = "overview" | "visual-changes" | "blast-radius" | "architecture" | number;
 
-export function guideViews(guide: PullRequestReviewGuide): ReadonlyArray<GuideView> {
+export type VisualChangesState =
+  | { readonly _tag: "NotWritten" }
+  | { readonly _tag: "NothingToSee"; readonly reason: string }
+  | {
+      readonly _tag: "NotChecked";
+      readonly placesWithoutPicture: PullRequestReviewGuideVisualChanges["places"];
+    }
+  | {
+      readonly _tag: "Checked";
+      readonly check: PullRequestVisualCheck;
+      readonly stale: boolean;
+      readonly placesWithoutPicture: PullRequestReviewGuideVisualChanges["places"];
+    };
+
+export function visualChangesState(
+  { visualChanges }: Pick<PullRequestReviewGuide, "visualChanges">,
+  check: PullRequestVisualCheck | null,
+  currentHeadSha: string | null,
+): VisualChangesState {
+  const places = visualChanges?.places ?? [];
+  if (check !== null) {
+    const pictured = new Set(check.changes.flatMap(({ placeIds }) => placeIds));
+    return {
+      _tag: "Checked",
+      check,
+      stale: currentHeadSha !== null && check.headSha !== currentHeadSha,
+      placesWithoutPicture: places.filter(({ id }) => !pictured.has(id)),
+    };
+  }
+  if (visualChanges === undefined) return { _tag: "NotWritten" };
+  return places.length === 0
+    ? { _tag: "NothingToSee", reason: visualChanges.reason }
+    : { _tag: "NotChecked", placesWithoutPicture: places };
+}
+
+export function guideViews(
+  guide: PullRequestReviewGuide,
+  showVisualChanges: boolean,
+): ReadonlyArray<GuideView> {
   return [
     ...(guide.overview === undefined && guide.fileReviews === undefined
       ? []
       : (["overview"] as const)),
+    ...(showVisualChanges ? (["visual-changes"] as const) : []),
     ...(guide.blastRadius === undefined ? [] : (["blast-radius"] as const)),
     ...(guide.architecture === undefined ? [] : (["architecture"] as const)),
     ...guide.stops.keys(),

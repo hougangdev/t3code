@@ -3,7 +3,9 @@ import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import {
   type PullRequestReviewGuideIncomplete,
   PullRequestReviewGuidePart,
+  type PullRequestReviewGuideVisualChanges,
 } from "@t3tools/contracts/pullRequestReviewGuide";
+import { visualChangesState } from "@t3tools/client-runtime/review-guide-map";
 import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import { Link } from "@tanstack/react-router";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
@@ -46,6 +48,7 @@ export function PullRequestGuideTab({
   completionScope,
   onAskAboutLines,
   onAskAboutGuide,
+  onAskForPictures,
   onFinishReview,
   onOpenFile,
   onTourShown,
@@ -63,6 +66,7 @@ export function PullRequestGuideTab({
   completionScope: PullRequestCompletionScope | null;
   onAskAboutLines: ((comment: ReviewCommentContext, request: string) => void) | null;
   onAskAboutGuide: ((subject: GuideQuestionSubject, question: string) => void) | null;
+  onAskForPictures: ((places: PullRequestReviewGuideVisualChanges["places"]) => void) | null;
   onFinishReview: (() => void) | null;
   onOpenFile: (path: string) => void;
   onTourShown?: (() => void) | undefined;
@@ -151,7 +155,7 @@ export function PullRequestGuideTab({
         <p className="max-w-md text-xs text-muted-foreground">
           {running ? (
             (query.error ??
-            gt`Four agents each write one part. You can leave; you will be told when it is ready.`)
+            gt`Five agents each write one part. You can leave; you will be told when it is ready.`)
           ) : failure === null ? (
             (query.error ??
             gt`An agent reads the change and lays it out for review: what to read in which order, what it could break, and how it changes the architecture.`)
@@ -232,6 +236,11 @@ export function PullRequestGuideTab({
         environmentId={environmentId}
         reference={reference}
         guide={guide}
+        visualChanges={visualChangesState(
+          guide,
+          data?.visualCheck ?? null,
+          data?.currentHeadSha ?? null,
+        )}
         stale={stale}
         changes={changes}
         viewedFiles={viewedFiles}
@@ -271,6 +280,7 @@ export function PullRequestGuideTab({
                   "",
                 )
         }
+        onAskForPictures={onAskForPictures}
         onFinish={onFinishReview}
         onOpenFile={onOpenFile}
       />
@@ -281,6 +291,7 @@ export function PullRequestGuideTab({
 const PART_LABELS = {
   layers: msg({ context: "ordered groups of files in a review" })`Layers`,
   "file-reviews": msg("Files to read first"),
+  "visual-changes": GUIDE_VIEW_LABELS["visual-changes"].label,
   "blast-radius": GUIDE_VIEW_LABELS["blast-radius"].label,
   architecture: GUIDE_VIEW_LABELS.architecture.label,
 };
@@ -325,6 +336,7 @@ const INCOMPLETE_SECTION_LABELS = {
   overview: GUIDE_VIEW_LABELS.overview.label,
   layers: msg("The text of one or more layers"),
   "file-reviews": msg("Which files to read closely"),
+  "visual-changes": GUIDE_VIEW_LABELS["visual-changes"].label,
   "blast-radius": GUIDE_VIEW_LABELS["blast-radius"].label,
   architecture: GUIDE_VIEW_LABELS.architecture.label,
 };

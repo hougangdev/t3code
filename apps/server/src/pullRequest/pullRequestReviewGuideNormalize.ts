@@ -409,7 +409,7 @@ function hasUnfinishedText({ title, summary, why }: ReviewGuideGenerationResult[
 
 function findIncomplete(
   generated: Partial<ReviewGuideGenerationResult>,
-  { architecture, blastRadius }: NormalizedReviewGuide,
+  { architecture, blastRadius, visualChanges }: NormalizedReviewGuide,
   change: ReviewGuideChange,
   unplacedFiles: number,
 ): PullRequestReviewGuideIncomplete | null {
@@ -424,6 +424,9 @@ function findIncomplete(
       (large && fileReviews.every(({ purpose }) => isPlaceholder(purpose))),
     "blast-radius": blastRadius === undefined || (large && blastRadius === null),
     architecture: architecture === undefined || (large && architecture === null),
+    "visual-changes":
+      visualChanges === undefined ||
+      (generated.visualChanges?.places.length === 0 && isPlaceholder(visualChanges.reason)),
   };
   const manyUnplaced =
     unplacedFiles === change.files.length ||
@@ -573,7 +576,7 @@ export function normalizeReviewGuide(
     });
   }
 
-  const { overview, architecture, blastRadius, fileReviews } = guide;
+  const { overview, architecture, blastRadius, fileReviews, visualChanges } = guide;
   const normalized: NormalizedReviewGuide = {
     stops,
     ...(overview?.trim() ? { overview } : {}),
@@ -592,6 +595,16 @@ export function normalizeReviewGuide(
     ...(fileReviews === undefined
       ? {}
       : { fileReviews: normalizeFileReviews(fileReviews, change, isInRepository) }),
+    ...(visualChanges === undefined
+      ? {}
+      : {
+          visualChanges: {
+            reason: visualChanges.reason.trim(),
+            places: uniqueById(visualChanges.places)
+              .filter(({ status }) => status !== "unchanged")
+              .map((place) => ({ ...place, paths: place.paths.filter(inChange) })),
+          },
+        }),
   };
   const incomplete = findIncomplete(guide, normalized, change, unplaced.length);
   return incomplete === null ? normalized : { ...normalized, incomplete };

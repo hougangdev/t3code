@@ -6,9 +6,12 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
+import { PNG } from "pngjs";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { TextGenerationError } from "@t3tools/contracts/git";
@@ -17,6 +20,7 @@ import type {
   PullRequestReviewGuide,
   PullRequestReviewGuideIncomplete,
   PullRequestReviewGuidePart,
+  PullRequestPictureBox,
 } from "@t3tools/contracts/pullRequestReviewGuide";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { ReviewGuideGenerationResult } from "@t3tools/provider-core/server/textGeneration";
@@ -38,6 +42,8 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import * as PullRequestReviewGuideService from "./PullRequestReviewGuideService.ts";
+import * as PullRequestService from "./PullRequestService.ts";
+import type { VisualCheckSubmission } from "./pullRequestVisualCheckFiles.ts";
 
 const projectId = ProjectId.make("project-1");
 const ACME_APP: RepositoryIdentity = {
@@ -177,7 +183,7 @@ const stack = (repositories: {
   ],
 });
 
-const makeService = (input: {
+const makeServices = (input: {
   readonly root: string;
   readonly remote: string;
   readonly workspace: string;
@@ -247,7 +253,7 @@ const makeService = (input: {
           }),
         ).pipe(Layer.provide(PullRequestReviewGuides.layer)),
       ),
-      Layer.provide(prHarness.layer),
+      Layer.provideMerge(prHarness.layer),
       Layer.provide(Layer.succeed(ProjectService.ProjectService, prHarness.projectService)),
       Layer.provide(ProviderRegistry.layerEmpty),
       Layer.provide(Layer.succeed(TextGeneration.TextGeneration, textGeneration)),
@@ -262,13 +268,17 @@ const makeService = (input: {
       ),
       Layer.provide(ServerConfig.layerTest(input.root, { prefix: "t3-review-guide-config-" })),
     );
-    const context = yield* Layer.build(
+    return yield* Layer.build(
       input.gitDriver === undefined
         ? baseLayer
         : baseLayer.pipe(Layer.provide(Layer.succeed(GitVcsDriver.GitVcsDriver, input.gitDriver))),
     );
-    return Context.get(context, PullRequestReviewGuideService.PullRequestReviewGuideService);
   });
+
+const makeService = (input: Parameters<typeof makeServices>[0]) =>
+  makeServices(input).pipe(
+    Effect.map(Context.get(PullRequestReviewGuideService.PullRequestReviewGuideService)),
+  );
 
 const layerBase = Layer.mergeAll(
   GitVcsDriver.layer.pipe(
@@ -538,6 +548,9 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
     "file-reviews": Effect.succeed({ fileReviews: [] }),
     "blast-radius": Effect.succeed({ blastRadius: null }),
     architecture: Effect.succeed({ architecture: null }),
+    "visual-changes": Effect.succeed({
+      visualChanges: { reason: "Only adds a text file.", places: [] },
+    }),
   };
 
   it.effect.each<{
@@ -591,6 +604,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         "file-reviews": [maps["file-reviews"]],
         "blast-radius": [maps["blast-radius"]],
         architecture: [maps.architecture],
+        "visual-changes": [maps["visual-changes"]],
         ...answers,
       };
       const calls: Array<PullRequestReviewGuidePart> = [];
@@ -635,17 +649,19 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       });
       const runs = yield* watchRuns;
       yield* runs.generate(service, unreviewed);
-      assert.sameMembers(yield* Queue.takeN(started, 4), [
+      assert.sameMembers(yield* Queue.takeN(started, 5), [
         "layers",
         "file-reviews",
         "blast-radius",
         "architecture",
+        "visual-changes",
       ]);
-      const { run } = yield* runs.partsShown(3, service, unreviewed);
+      const { run } = yield* runs.partsShown(4, service, unreviewed);
       assert.sameMembers(run?._tag === "Running" ? [...(run.finishedParts ?? [])] : [], [
         "file-reviews",
         "blast-radius",
         "architecture",
+        "visual-changes",
       ]);
       const draft = run?._tag === "Running" ? run.draft : undefined;
       assert.deepStrictEqual(draft?.stops, []);
@@ -674,13 +690,13 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       });
       const runs = yield* watchRuns;
       yield* runs.generate(service, reviewed);
-      yield* runs.partsShown(4, service, reviewed);
+      yield* runs.partsShown(5, service, reviewed);
       yield* runs.settled(service, reviewed);
       layers = Deferred.await(layersMayFinish).pipe(Effect.andThen(finished));
       yield* runs.generate(service, reviewed);
-      const { guide, run } = yield* runs.partsShown(3, service, reviewed);
+      const { guide, run } = yield* runs.partsShown(4, service, reviewed);
       assert.strictEqual(guide?.stops[0]?.title, "Add the feature");
-      assert.strictEqual(run?._tag === "Running" ? run.finishedParts?.length : 0, 3);
+      assert.strictEqual(run?._tag === "Running" ? run.finishedParts?.length : 0, 4);
       assert.isUndefined(run?.draft);
       yield* Deferred.succeed(layersMayFinish, undefined);
       yield* runs.settled(service, reviewed);
@@ -703,7 +719,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       });
       const runs = yield* watchRuns;
       yield* runs.generate(service, unreviewed);
-      yield* runs.partsShown(3, service, unreviewed);
+      yield* runs.partsShown(4, service, unreviewed);
       yield* Deferred.succeed(layersMayFail, undefined);
       const { run } = yield* runs.settled(service, unreviewed);
       assert.strictEqual(run?._tag, "Failed");
@@ -754,7 +770,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       });
       const runs = yield* watchRuns;
       yield* runs.generate(service, unreviewed);
-      const { run } = yield* runs.partsShown(4, service, unreviewed);
+      const { run } = yield* runs.partsShown(5, service, unreviewed);
       const changeIn = (guide: PullRequestReviewGuide | null | undefined) =>
         guide?.fileReviews?.[0]?.change;
       assert.strictEqual(
@@ -764,6 +780,197 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       yield* Deferred.succeed(checkMayFinish, undefined);
       const written = yield* runs.settled(service, unreviewed);
       assert.strictEqual(changeIn(written.guide), "Writes ten lines.");
+    }),
+  );
+
+  const pictureOf = (rows: number, painted?: PullRequestPictureBox) => {
+    const picture = new PNG({ width: 1000, height: rows });
+    picture.data.fill(255);
+    for (let y = painted?.y ?? 0; y < (painted ? painted.y + painted.height : 0); y++) {
+      for (let x = painted!.x; x < painted!.x + painted!.width; x++) {
+        picture.data[(y * picture.width + x) * 4] = 0;
+      }
+    }
+    return PNG.sync.write(picture);
+  };
+  const visualChange = {
+    title: "The status shows a colored badge",
+    placeIds: ["members"],
+    paths: ["feature.txt"],
+    alsoOn: [],
+  };
+
+  const visualCheckHarness = Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const repositories = yield* makeRepositories;
+    const services = yield* makeServices({
+      ...repositories,
+      stored: yield* Deferred.make<void>(),
+      generate: ({ part }) => (part === "layers" ? finished : maps[part]),
+    });
+    const service = Context.get(
+      services,
+      PullRequestReviewGuideService.PullRequestReviewGuideService,
+    );
+    const pullRequests = Context.get(services, PullRequestService.PullRequestService);
+    const config = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pictures-" });
+    const picture = (name: string, bytes: Uint8Array) =>
+      fileSystem.writeFile(`${config}/${name}`, bytes).pipe(Effect.as(`${config}/${name}`));
+    const save = (
+      changes: VisualCheckSubmission["changes"],
+      readableFolder: string | null = config,
+    ) =>
+      service.saveVisualCheck(
+        reference,
+        {
+          headSha: repositories.headSha,
+          compared: ["Members page"],
+          notOpened: ["Billing page: needs a card"],
+          changes,
+        },
+        readableFolder,
+      );
+    return { fileSystem, repositories, service, pullRequests, picture, save };
+  });
+
+  it.effect("marks the difference, crops both pictures around it and keeps them on a rerun", () =>
+    Effect.gen(function* () {
+      const { repositories, service, picture, save } = yield* visualCheckHarness;
+      const badge = { x: 600, y: 700, width: 80, height: 20 };
+      const { visualCheck, mostlyDifferent } = yield* save([
+        {
+          ...visualChange,
+          before: { note: "plain text", path: yield* picture("before.png", pictureOf(1500)) },
+          after: { note: "green badge", path: yield* picture("after.png", pictureOf(1500, badge)) },
+        },
+      ]);
+      const [change] = visualCheck?.changes ?? [];
+      const expected = {
+        _tag: "Picture" as const,
+        width: 480,
+        height: 240,
+        box: { x: 194, y: 104, width: 92, height: 32 },
+      };
+      assert.deepInclude(change?.before, { ...expected, note: "plain text" });
+      assert.deepInclude(change?.after, { ...expected, note: "green badge" });
+      assert.deepStrictEqual(mostlyDifferent, []);
+
+      const runs = yield* watchRuns;
+      yield* runs.generate(service, reference);
+      const rerun = yield* runs.settled(service, reference);
+      assert.strictEqual(rerun.guide?.headSha, repositories.headSha);
+      assert.deepStrictEqual(rerun.visualCheck, visualCheck);
+    }),
+  );
+
+  it.effect("marks an inserted row in a page that got longer", () =>
+    Effect.gen(function* () {
+      const { picture, save } = yield* visualCheckHarness;
+      const footer = { x: 0, y: 580, width: 1000, height: 20 };
+      const longer = PNG.sync.read(pictureOf(640, { ...footer, y: 620 }));
+      longer.data.fill(100, 300 * 1000 * 4, 340 * 1000 * 4);
+      const { visualCheck } = yield* save([
+        {
+          ...visualChange,
+          before: { note: "no row", path: yield* picture("short.png", pictureOf(600, footer)) },
+          after: { note: "a new row", path: yield* picture("long.png", PNG.sync.write(longer)) },
+        },
+      ]);
+      const [change] = visualCheck?.changes ?? [];
+      assert.deepInclude(change?.before, { box: null });
+      assert.deepInclude(change?.after, { box: { x: 0, y: 94, width: 1000, height: 52 } });
+    }),
+  );
+
+  it.effect("keeps terminal output as text and marks the changed lines", () =>
+    Effect.gen(function* () {
+      const { save } = yield* visualCheckHarness;
+      const { visualCheck } = yield* save([
+        {
+          ...visualChange,
+          before: { note: "no total", text: "NAME\nada\nlin\n" },
+          after: { note: "a total", text: "NAME\nada\nlin\n\u001b[1mTOTAL 2\u001b[0m\n" },
+        },
+      ]);
+      assert.deepStrictEqual(visualCheck?.changes[0]?.after, {
+        _tag: "Text",
+        note: "a total",
+        lines: ["NAME", "ada", "lin", "TOTAL 2"],
+        changedFrom: 3,
+        changedTo: 4,
+      });
+    }),
+  );
+
+  it.effect("tells open pages about new pictures", () =>
+    Effect.gen(function* () {
+      const { pullRequests, save } = yield* visualCheckHarness;
+      yield* pullRequests.invalidate({}, { notifyReaders: true });
+      yield* save([
+        {
+          ...visualChange,
+          before: { note: "no total", text: "ada" },
+          after: { note: "a total", text: "ada\nTOTAL 1" },
+        },
+      ]);
+      const latest = yield* Stream.runHead(pullRequests.subscribeRefreshEvents);
+      assert.strictEqual(Option.getOrThrow(latest).scope?.reference?.number, reference.number);
+    }),
+  );
+
+  it.effect("refuses pictures that prove nothing and keeps the last good set", () =>
+    Effect.gen(function* () {
+      const { fileSystem, repositories, service, picture, save } = yield* visualCheckHarness;
+      const before = { note: "old", path: yield* picture("before.png", pictureOf(400)) };
+      const badge = { x: 100, y: 100, width: 50, height: 20 };
+      const after = { note: "new", path: yield* picture("after.png", pictureOf(400, badge)) };
+      const good = yield* save([{ ...visualChange, before, after }]);
+      const elsewhere = { x: 500, y: 300, width: 50, height: 50 };
+      const text = yield* picture(
+        "notes.png",
+        new TextEncoder().encode("not a picture at all, sorry"),
+      );
+      const interlaced = pictureOf(400);
+      interlaced[28] = 1;
+      const progressive = { note: "x", path: yield* picture("interlaced.png", interlaced) };
+      const refusals = yield* Effect.forEach(
+        [
+          save([{ ...visualChange, before, after: progressive }]),
+          save([{ ...visualChange, before, after: before }]),
+          save([
+            {
+              ...visualChange,
+              before: { ...before, box: elsewhere },
+              after: { ...after, box: elsewhere },
+            },
+          ]),
+          save([{ ...visualChange, before, after: { note: "text", text: "text" } }]),
+          save([{ ...visualChange, before: null, after: null }]),
+          save([{ ...visualChange, before, after: { note: "broken", path: text } }]),
+          save([{ ...visualChange, before, after }], repositories.workspace),
+        ],
+        (attempt) => attempt.pipe(Effect.flip, Effect.map(String)),
+      );
+      const several = yield* save([
+        { ...visualChange, title: "First", before, after: before },
+        { ...visualChange, title: "Second", before, after },
+        { ...visualChange, title: "Third", before: null, after: null },
+      ]).pipe(Effect.flip, Effect.map(String));
+      assert.match(several, /"First".*look the same[^]*"Third".*before, after or both/u);
+      assert.notInclude(several, "Second");
+      for (const [index, words] of [
+        "interlaced",
+        "look the same",
+        "mark parts that look the same",
+        "each with text",
+        "before, after or both",
+        "not a PNG",
+        "outside this thread's folder",
+      ].entries()) {
+        assert.include(refusals[index], words);
+      }
+      assert.deepStrictEqual((yield* service.get(reference)).visualCheck, good.visualCheck);
+      assert.isTrue(yield* fileSystem.exists(before.path));
     }),
   );
 

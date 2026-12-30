@@ -1,6 +1,9 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
+import type {
+  PullRequestReviewGuide,
+  PullRequestVisualCheck,
+} from "@t3tools/contracts/pullRequestReviewGuide";
 import { parsePatchFiles, type FileDiffMetadata } from "@pierre/diffs";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -26,6 +29,17 @@ vi.mock(import("./guide/useGuideDiffFiles"), () => ({
     loading: false,
     error: null,
     retry: () => {},
+  }),
+}));
+vi.mock(import("~/assets/assetUrls"), async (original) => ({
+  ...(await original()),
+  useAssetUrlState: (_, resource) => ({
+    _tag: "Success",
+    expiresAt: Infinity,
+    url:
+      resource?._tag === "attachment"
+        ? `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"/>')}`
+        : "",
   }),
 }));
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
@@ -126,6 +140,7 @@ it("steps with J and K beside a chat, also after a layer button or while the cha
         completionScope={null}
         onAskAboutLines={null}
         onAskAboutGuide={null}
+        onAskForPictures={null}
         onFinishReview={null}
         onOpenFile={() => {}}
       />
@@ -194,6 +209,7 @@ it("leaves a non-Latin key to a shortcut configured on it", async () => {
       completionScope={null}
       onAskAboutLines={null}
       onAskAboutGuide={null}
+      onAskForPictures={null}
       onFinishReview={null}
       onOpenFile={() => {}}
     />,
@@ -284,6 +300,7 @@ it("goes from the overview to a part on the blast radius map, asks about it and 
         completionScope={null}
         onAskAboutLines={null}
         onAskAboutGuide={onAskAboutGuide}
+        onAskForPictures={null}
         onFinishReview={null}
         onOpenFile={() => {}}
       />
@@ -368,6 +385,7 @@ it("shows the files to read first before the layers are written", async () => {
       completionScope={null}
       onAskAboutLines={null}
       onAskAboutGuide={null}
+      onAskForPictures={null}
       onFinishReview={null}
       onOpenFile={onOpenFile}
     />
@@ -457,6 +475,7 @@ it("shows a layer's diff beside summaries that can be filtered, commented on and
         completionScope={null}
         onAskAboutLines={null}
         onAskAboutGuide={null}
+        onAskForPictures={null}
         onFinishReview={null}
         onOpenFile={() => {}}
       />
@@ -543,6 +562,7 @@ it("says which file to read first and why, then opens it at the line to start fr
         completionScope={null}
         onAskAboutLines={null}
         onAskAboutGuide={onAskAboutGuide}
+        onAskForPictures={null}
         onFinishReview={null}
         onOpenFile={() => {}}
       />
@@ -612,6 +632,7 @@ it("says what an unfinished review is missing, on the review and on the missing 
         completionScope={null}
         onAskAboutLines={null}
         onAskAboutGuide={null}
+        onAskForPictures={null}
         onFinishReview={null}
         onOpenFile={() => {}}
       />
@@ -629,6 +650,187 @@ it("says what an unfinished review is missing, on the review and on the missing 
   await expect
     .element(screen.getByText("This change does not add, remove or rewire any part of the system."))
     .toBeVisible();
+});
+
+const membersPlace = {
+  id: "members",
+  name: "Members page",
+  kind: "Web page",
+  status: "changed" as const,
+  summary: "The status shows a colored badge.",
+  howToOpen: "/members",
+  paths: ["members.tsx"],
+};
+
+const visualChangesTab = (
+  number: number,
+  visualChanges: PullRequestReviewGuide["visualChanges"],
+  visualCheck: PullRequestVisualCheck | null,
+  onAskForPictures: ((places: ReadonlyArray<typeof membersPlace>) => void) | null = null,
+) => {
+  vi.mocked(useReviewGuideWriter).mockReturnValue({
+    query: { isPending: false, error: null } as never,
+    data: {
+      guide: {
+        ...threeStopGuide,
+        overview: "The members page shows badges.",
+        ...(visualChanges === undefined ? {} : { visualChanges }),
+        stops: threeStopGuide.stops.map((stop, index) =>
+          index === 1 ? { ...stop, files: [{ path: "members.tsx" }] } : stop,
+        ),
+      },
+      visualCheck,
+      run: null,
+      currentHeadSha: "head",
+    },
+    running: false,
+    canWrite: true,
+    write: async () => {},
+  });
+  return (
+    <div className="h-[800px] w-[1200px]">
+      <PullRequestGuideTab
+        environmentId={EnvironmentId.make("environment")}
+        reference={{ ...reference, number }}
+        title="Test pull request"
+        workspaceRoot="/workspace"
+        active
+        getShortcutContext={getShortcutContext}
+        changes={{ additions: 12, deletions: 3, changedFiles: 2 }}
+        viewedFiles={false}
+        canComment={false}
+        rangeComments={false}
+        completionScope={null}
+        onAskAboutLines={null}
+        onAskAboutGuide={null}
+        onAskForPictures={onAskForPictures as never}
+        onFinishReview={null}
+        onOpenFile={() => {}}
+      />
+    </div>
+  );
+};
+
+it("greys out visual changes with the reason when nobody sees a difference", async () => {
+  await page.viewport(1200, 800);
+  await using screen = await render(
+    visualChangesTab(30, { reason: "Only changes how jobs are retried.", places: [] }, null),
+  );
+  const row = screen.getByRole("button", { name: "Visual changes" });
+  await expect.element(row).toHaveAttribute("aria-disabled", "true");
+  await row.hover();
+  await expect.element(page.getByText("Only changes how jobs are retried.")).toBeVisible();
+  await userEvent.keyboard("j");
+  await expect.element(screen.getByText("Prose for the first layer.")).toBeVisible();
+});
+
+it("says that nothing was checked and asks an agent for pictures of the expected places", async () => {
+  await page.viewport(1200, 800);
+  const asked = vi.fn();
+  await using screen = await render(
+    visualChangesTab(31, { reason: "", places: [membersPlace] }, null, asked),
+  );
+  await userEvent.keyboard("j");
+  await expect.element(screen.getByRole("heading", { name: "Not checked yet" })).toBeVisible();
+  await expect.element(screen.getByText("The status shows a colored badge.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Ask an agent for pictures" }));
+  expect(asked).toHaveBeenCalledWith([membersPlace]);
+});
+
+it("shows a change before and after, opens its layer and comes back from there", async () => {
+  await page.viewport(1200, 800);
+  const text = (note: string, lines: ReadonlyArray<string>) => ({
+    _tag: "Text" as const,
+    note,
+    lines,
+    changedFrom: 1,
+    changedTo: lines.length,
+  });
+  await using screen = await render(
+    visualChangesTab(
+      32,
+      {
+        reason: "",
+        places: [membersPlace, { ...membersPlace, id: "billing", name: "Billing page" }],
+      },
+      {
+        headSha: "older",
+        compared: ["Members page", "Home page"],
+        notOpened: ["Invoice email: needs a mail server"],
+        changes: [
+          {
+            title: "The list ends with a total",
+            placeIds: ["members"],
+            paths: ["members.tsx"],
+            alsoOn: ["Teams page"],
+            before: text("no total", ["ada"]),
+            after: text("a total", ["ada", "TOTAL 1"]),
+          },
+        ],
+      },
+    ),
+  );
+  await userEvent.keyboard("j");
+  await expect
+    .element(screen.getByRole("heading", { name: "1 change people can see" }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText("These pictures are from before the latest push."))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("figure").nth(1))
+    .toHaveTextContent("Aftera totaladaTOTAL 1");
+  await expect.element(screen.getByText("Same change in: Teams page")).toBeVisible();
+  await expect.element(screen.getByText("Invoice email: needs a mail server")).toBeInTheDocument();
+  await expect.element(screen.getByText("Billing page")).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Open in layer 2" }).first());
+  await expect.element(screen.getByText("Prose for the second layer.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "See 1 visual change" }));
+  await expect.element(screen.getByText("TOTAL 1")).toBeVisible();
+});
+
+it("marks the changed part of a picture and says when a place is new", async () => {
+  await page.viewport(1200, 800);
+  await using screen = await render(
+    visualChangesTab(
+      33,
+      { reason: "", places: [membersPlace] },
+      {
+        headSha: "head",
+        compared: ["Members page"],
+        notOpened: [],
+        changes: [
+          {
+            title: "Members have a badge",
+            placeIds: ["members"],
+            paths: ["members.tsx"],
+            alsoOn: [],
+            before: null,
+            after: {
+              _tag: "Picture",
+              note: "a colored badge",
+              attachmentId: "after" as never,
+              width: 400,
+              height: 200,
+              box: { x: 100, y: 50, width: 200, height: 100 },
+            },
+          },
+        ],
+      },
+    ),
+  );
+  await userEvent.keyboard("j");
+  await expect.element(screen.getByText("This did not exist before.")).toBeVisible();
+  const picture = screen.getByRole("img", {
+    name: "Members have a badge. After: a colored badge",
+  });
+  await expect.element(picture).toBeVisible();
+  const shown = picture.element().getBoundingClientRect();
+  const box = screen.getByTestId("visual-change-box").element().getBoundingClientRect();
+  expect(Math.round((100 * (box.left - shown.left)) / shown.width)).toBe(25);
+  expect(Math.round((100 * box.width) / shown.width)).toBe(50);
+  expect(Math.round((100 * (box.top - shown.top)) / shown.height)).toBe(25);
 });
 
 it("shows which parts of a running review are done", async () => {
@@ -663,6 +865,7 @@ it("shows which parts of a running review are done", async () => {
       completionScope={null}
       onAskAboutLines={null}
       onAskAboutGuide={null}
+      onAskForPictures={null}
       onFinishReview={null}
       onOpenFile={() => {}}
     />,
@@ -722,6 +925,7 @@ it("keeps the finished parts readable when the rest of a review fails", async ()
       completionScope={null}
       onAskAboutLines={null}
       onAskAboutGuide={null}
+      onAskForPictures={null}
       onFinishReview={null}
       onOpenFile={() => {}}
     />,
