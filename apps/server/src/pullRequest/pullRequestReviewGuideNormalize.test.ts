@@ -3,9 +3,10 @@ import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestR
 import type { ReviewGuideGenerationResult } from "@t3tools/provider-core/server/textGeneration";
 
 import {
-  moreCompleteReviewGuide,
+  moreCompleteAnswer,
   normalizeReviewGuide,
   parseReviewGuideChange,
+  unfinishedIn,
 } from "./pullRequestReviewGuideNormalize.ts";
 
 const patch = [
@@ -454,12 +455,91 @@ describe("an incomplete review guide", () => {
     });
   });
 
-  it("gives way to the answer that is missing less", () => {
-    const worse = normalizeReviewGuide(stoppedEarly, large);
-    const better = normalizeReviewGuide({ ...finished, architecture: null }, large);
-    const complete = normalizeReviewGuide(finished, large);
-    expect(moreCompleteReviewGuide(worse, better)).toBe(better);
-    expect(moreCompleteReviewGuide(better, worse)).toBe(better);
-    expect(moreCompleteReviewGuide(better, complete)).toBe(complete);
+  it("is reported per part, for the part that is missing", () => {
+    const { stops } = stoppedEarly;
+    expect(unfinishedIn("layers", { overview: "Moves jobs.", stops }, large)).toEqual({
+      sections: ["layers"],
+      unplacedFiles: 10,
+    });
+    expect(unfinishedIn("architecture", { architecture: null }, large)).toEqual({
+      sections: ["architecture"],
+      unplacedFiles: 0,
+    });
+    expect(unfinishedIn("blast-radius", {}, changeOf(paths.slice(0, 1), 1))).toEqual({
+      sections: ["blast-radius"],
+      unplacedFiles: 0,
+    });
+    expect(unfinishedIn("blast-radius", { blastRadius: finished.blastRadius! }, large)).toBeNull();
   });
+
+  it("gives way to the answer that is missing less", () => {
+    const worse = { stops: stoppedEarly.stops };
+    const better = { stops: [layer(paths.slice(0, 32))] };
+    const complete = { stops: [layer(paths)] };
+    expect(moreCompleteAnswer("layers", worse, better, large)).toBe(better);
+    expect(moreCompleteAnswer("layers", better, worse, large)).toBe(better);
+    expect(moreCompleteAnswer("layers", better, complete, large)).toBe(complete);
+  });
+
+  it("is not a folder that places its files, except those named or in a longer folder", () => {
+    const change = changeOf(["src/a.ts", "src/b.ts", "src/ui/c.ts", "src/ui/d.ts"], 1);
+    const { stops, incomplete } = normalizeReviewGuide(
+      {
+        ...finished,
+        stops: [
+          { ...layer([]), files: [{ path: "src/", note: "renamed import" }] },
+          layer(["src/ui/", "src/b.ts"]),
+        ],
+      },
+      change,
+    );
+    expect(stops.map(({ files }) => files)).toEqual([
+      [{ path: "src/a.ts", note: "renamed import" }],
+      [{ path: "src/ui/c.ts" }, { path: "src/ui/d.ts" }, { path: "src/b.ts" }],
+    ]);
+    expect(incomplete).toBeUndefined();
+  });
+});
+
+it("does not call a deleted file large, or a file that only gains lines a changed public API", () => {
+  const change = parseReviewGuideChange(
+    "src/deleted.ts\0src/new.ts\0src/changed.ts\0",
+    [
+      "diff --git a/src/deleted.ts b/src/deleted.ts",
+      "--- a/src/deleted.ts",
+      "+++ /dev/null",
+      "@@ -1,400 +0,0 @@",
+      "-gone",
+      "diff --git a/src/new.ts b/src/new.ts",
+      "--- /dev/null",
+      "+++ b/src/new.ts",
+      "@@ -0,0 +1,200 @@",
+      "+added",
+      "diff --git a/src/changed.ts b/src/changed.ts",
+      "--- a/src/changed.ts",
+      "+++ b/src/changed.ts",
+      "@@ -4 +4 @@",
+      "-before",
+      "+after",
+    ].join("\n"),
+  );
+  const { fileReviews } = normalizeReviewGuide(
+    {
+      stops: [],
+      fileReviews: change.files.map((path) => ({
+        path,
+        purpose: "Sends requests.",
+        change: "Changes the send options.",
+        signals: [{ kind: "public-api", note: "send options" }],
+        callers: 0,
+        lines: [],
+      })),
+    },
+    change,
+  );
+  expect(fileReviews?.map(({ path, signals }) => [path, signals.map(({ kind }) => kind)])).toEqual([
+    ["src/deleted.ts", ["public-api"]],
+    ["src/new.ts", ["large"]],
+    ["src/changed.ts", ["public-api"]],
+  ]);
 });

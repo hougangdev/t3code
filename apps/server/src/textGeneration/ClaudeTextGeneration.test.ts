@@ -113,6 +113,7 @@ function withFakeClaudeEnv<A, E, R>(
 }
 
 const reviewGuideInput = {
+  part: "layers" as const,
   number: 12,
   title: "Review a change",
   description: "",

@@ -17,10 +17,10 @@ const SIGNAL_LABELS = {
   destructive: msg("Deletes or overwrites"),
   deployment: msg("Build or deploy"),
   "public-api": msg("Used by other code"),
-  shared: msg("Many callers"),
+  shared: msg("Used by many files"),
   untested: msg("No test changed"),
   dependency: msg("Dependency"),
-  large: msg("Over 150 lines changed"),
+  large: msg("Over 150 lines added"),
 } as const satisfies Record<PullRequestReviewGuideSignalKind, unknown>;
 
 export function GuideFileReasons({

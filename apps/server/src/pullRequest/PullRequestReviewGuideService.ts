@@ -13,19 +13,24 @@ import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { TextGenerationError } from "@t3tools/contracts/git";
 import {
   PullRequestOperationError,
   type PullRequestDetail,
   type PullRequestRef,
   type PullRequestStack,
 } from "@t3tools/contracts/pullRequest";
-import type {
-  PullRequestReviewGuide,
-  PullRequestReviewGuideResult,
-  PullRequestReviewGuideRun,
+import {
+  type PullRequestReviewGuide,
+  PullRequestReviewGuidePart,
+  type PullRequestReviewGuideResult,
+  type PullRequestReviewGuideRun,
 } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
-import type { ReviewGuideStackLayer } from "@t3tools/provider-core/server/textGeneration";
+import type {
+  ReviewGuideGenerationResult,
+  ReviewGuideStackLayer,
+} from "@t3tools/provider-core/server/textGeneration";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -45,13 +50,20 @@ import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyn
 import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
 import {
   citedPaths,
-  moreCompleteReviewGuide,
+  moreCompleteAnswer,
   normalizeReviewGuide,
   parseReviewGuideChange,
+  unfinishedIn,
 } from "./pullRequestReviewGuideNormalize.ts";
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/;
 const MAX_CITED_FILE_BYTES = 2 * 1024 * 1024;
+const CONCURRENT_AGENTS = 8;
+
+interface RunClaim {
+  readonly owns: Effect.Effect<boolean>;
+  readonly finishPart: (part: PullRequestReviewGuidePart) => Effect.Effect<void>;
+}
 
 /** Follows first parents from `baseTip` past every commit in `revList`, the ones containing the head. */
 const commitBeforeLanding = (revList: string, baseTip: string) => {
@@ -102,6 +114,7 @@ const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
   const random = yield* SecureRandom.SecureRandom;
   const runs = yield* Ref.make<ReadonlyMap<string, PullRequestReviewGuideRun>>(new Map());
+  const agentSlots = yield* Semaphore.make(CONCURRENT_AGENTS);
   // Serialize claims and guide writes so a newer claim cannot steal ownership between checking and storing.
   const ownership = yield* Semaphore.make(1);
 
@@ -487,7 +500,7 @@ const make = Effect.gen(function* () {
     detail: PullRequestDetail,
     headSha: string,
     runId: string,
-    owns: Effect.Effect<boolean>,
+    claim: RunClaim,
   ) {
     const [activity, settings, providers, stack] = yield* Effect.all(
       [
@@ -516,38 +529,52 @@ const make = Effect.gen(function* () {
       Effect.flatMap((checkout) =>
         Effect.gen(function* () {
           const change = yield* readChange(checkout.path, checkout.baseCommit);
-          const generateNormalizedGuide = textGeneration
-            .generateReviewGuide({
-              ...reviewGuideInputFromPullRequest(detail, activity, checkout.baseCommit),
-              cwd: checkout.path,
-              projectCwd: workspaceRoot,
-              modelSelection,
-              projectId: input.projectId,
-              instructions: projectSettings.reviewGuideInstructions,
-              stack: checkout.stack,
-            })
-            .pipe(
-              Effect.flatMap((generated) =>
-                readCitedFiles(checkout.path, citedPaths(generated)).pipe(
-                  Effect.map((citedFiles) => normalizeReviewGuide(generated, change, citedFiles)),
-                ),
-              ),
+          const generatePart = (part: PullRequestReviewGuidePart) =>
+            agentSlots.withPermits(1)(
+              textGeneration.generateReviewGuide({
+                ...reviewGuideInputFromPullRequest(detail, activity, checkout.baseCommit),
+                part,
+                cwd: checkout.path,
+                projectCwd: workspaceRoot,
+                modelSelection,
+                projectId: input.projectId,
+                instructions: projectSettings.reviewGuideInstructions,
+                stack: checkout.stack,
+              }),
             );
-          const first = yield* generateNormalizedGuide;
-          if (first.incomplete === undefined || !(yield* owns)) return first;
-          yield* Effect.logWarning("Review guide is incomplete, generating it again", {
-            key: keyString(key),
-            ...first.incomplete,
-          });
-          return yield* generateNormalizedGuide.pipe(
-            Effect.map((second) => moreCompleteReviewGuide(first, second)),
-            Effect.catch((error) =>
-              Effect.logWarning("Review guide retry failed, keeping the incomplete one", {
+          const orKeep = (
+            part: PullRequestReviewGuidePart,
+            kept: Partial<ReviewGuideGenerationResult>,
+          ) =>
+            Effect.catch((error: TextGenerationError) =>
+              Effect.logWarning("Part of a review guide failed", {
                 key: keyString(key),
+                part,
                 detail: error.detail,
-              }).pipe(Effect.as(first)),
-            ),
+              }).pipe(Effect.as(kept)),
+            );
+          const writePart = Effect.fnUntraced(function* (part: PullRequestReviewGuidePart) {
+            const first = yield* part === "layers"
+              ? generatePart(part)
+              : generatePart(part).pipe(orKeep(part, {}));
+            const unfinished = unfinishedIn(part, first, change);
+            if (unfinished === null || !(yield* claim.owns)) return first;
+            yield* Effect.logWarning("Part of a review guide is unfinished, generating it again", {
+              key: keyString(key),
+              part,
+              ...unfinished,
+            });
+            const second = yield* generatePart(part).pipe(orKeep(part, first));
+            return moreCompleteAnswer(part, first, second, change);
+          });
+          const answers = yield* Effect.forEach(
+            PullRequestReviewGuidePart.literals,
+            (part) => writePart(part).pipe(Effect.tap(() => claim.finishPart(part))),
+            { concurrency: "unbounded" },
           );
+          const generated: ReviewGuideGenerationResult = Object.assign({ stops: [] }, ...answers);
+          const citedFiles = yield* readCitedFiles(checkout.path, citedPaths(generated));
+          return normalizeReviewGuide(generated, change, citedFiles);
         }),
       ),
       Effect.scoped,
@@ -560,7 +587,7 @@ const make = Effect.gen(function* () {
     };
     yield* ownership.withPermits(1)(
       Effect.gen(function* () {
-        if (yield* owns) yield* guides.put(key, guide);
+        if (yield* claim.owns) yield* guides.put(key, guide);
       }),
     );
   });
@@ -634,18 +661,35 @@ const make = Effect.gen(function* () {
     );
     if (claimed !== running) return { guide: stored, run: claimed, currentHeadSha, started: false };
 
-    const owns = Ref.get(runs).pipe(Effect.map((current) => current.get(runKey) === running));
+    const isOwned = (run: PullRequestReviewGuideRun | undefined) =>
+      run?._tag === "Running" &&
+      run.headSha === running.headSha &&
+      run.startedAt === running.startedAt;
+    const owns = Ref.get(runs).pipe(Effect.map((current) => isOwned(current.get(runKey))));
     const finish = (next: PullRequestReviewGuideRun | null) =>
       Ref.update(runs, (current) => {
-        if (current.get(runKey) !== running) return current;
+        if (!isOwned(current.get(runKey))) return current;
         const updated = new Map(current);
         if (next === null) updated.delete(runKey);
         else updated.set(runKey, next);
         return updated;
       });
+    const finishPart = (part: PullRequestReviewGuidePart) =>
+      Ref.update(runs, (current) => {
+        const run = current.get(runKey);
+        return run?._tag === "Running" && isOwned(run)
+          ? new Map(current).set(runKey, {
+              ...run,
+              finishedParts: [...(run.finishedParts ?? []), part],
+            })
+          : current;
+      });
     // Servers sharing this repository's refs (linked worktrees) must not name the same base ref.
     const runId = yield* random.uuidV4();
-    yield* write(input, key, workspaceRoot, locator, detail, currentHeadSha, runId, owns).pipe(
+    yield* write(input, key, workspaceRoot, locator, detail, currentHeadSha, runId, {
+      owns,
+      finishPart,
+    }).pipe(
       Effect.andThen(finish(null)),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
