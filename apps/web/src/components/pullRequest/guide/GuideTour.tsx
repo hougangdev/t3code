@@ -2,7 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
 import { highestFileScore } from "@t3tools/client-runtime/review-guide-files";
-import type { GuideMapCard, GuideMapLink } from "@t3tools/client-runtime/review-guide-map";
+import type { GuideMapCard } from "@t3tools/client-runtime/review-guide-map";
 import {
   firstStopShowing,
   guideViews,
@@ -30,7 +30,7 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { Button } from "../../ui/button";
 import { GuideArchitecture } from "./GuideArchitecture";
 import { GuideBlastRadius } from "./GuideBlastRadius";
-import { GuideMapEmpty } from "./GuideMap";
+import { type GuideCardQuestion, GuideMapEmpty } from "./GuideMap";
 import { GuideOverview, type GuideChangeSize } from "./GuideOverview";
 import { GuideRail } from "./GuideRail";
 import { GuideViewHeader } from "./GuideViewHeader";
@@ -77,7 +77,7 @@ export function GuideTour({
   getShortcutContext: () => ShortcutMatchContext;
   commenting: GuideCommenting | null;
   onAsk: ((stop: number, question: string, lines?: LayerLines) => void) | null;
-  onAskAboutCard: ((card: GuideMapCard, links: ReadonlyArray<GuideMapLink>) => void) | null;
+  onAskAboutCard: ((card: GuideCardQuestion) => void) | null;
   onFinish: (() => void) | null;
   onOpenFile: (path: string) => void;
 }) {
@@ -135,7 +135,11 @@ export function GuideTour({
     setFileToShow(file);
     setMenuOpen(false);
   };
-  const goToFile = (stopIndex: number, path: string, line: number | null = null) => {
+  const goToFile = (stopIndex: number | null, path: string, line: number | null = null) => {
+    if (stopIndex === null) {
+      onOpenFile(path);
+      return;
+    }
     const file = { path, line };
     if (stopIndex !== view) {
       goTo(stopIndex, file);
@@ -259,7 +263,7 @@ export function GuideTour({
           ) : (view === "blast-radius" || view === "architecture") &&
             guide.incomplete?.sections.includes(view) ? (
             <GuideMapEmpty>
-              <T>Lighthouse did not finish this map.</T>
+              <T>Lighthouse did not finish this part.</T>
             </GuideMapEmpty>
           ) : view === "blast-radius" ? (
             <GuideBlastRadius blastRadius={guide.blastRadius ?? null} {...mapActions} />
@@ -267,7 +271,7 @@ export function GuideTour({
             <GuideArchitecture architecture={guide.architecture ?? null} {...mapActions} />
           ) : stop === null ? (
             <p className="p-4 text-sm text-muted-foreground">
-              <T>This change has no files to tour.</T>
+              <T>This change has no files to read.</T>
             </p>
           ) : (
             <GuideLayer

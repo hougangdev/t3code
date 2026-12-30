@@ -162,7 +162,6 @@ export function GuideStopRow(props: {
           {stop.title}
         </Text>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          {stop.attention ? <Icon name="eye" size={14} color={theme.warningForeground} /> : null}
           <Text
             fontSize={12}
             color={theme.muted}

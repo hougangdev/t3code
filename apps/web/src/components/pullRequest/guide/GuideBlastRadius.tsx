@@ -46,7 +46,7 @@ export function GuideBlastRadius({
   if (blastRadius === null) {
     return (
       <GuideMapEmpty>
-        <T>The agent found nothing outside this change that it could affect.</T>
+        <T>Lighthouse found nothing outside this change that it could affect.</T>
       </GuideMapEmpty>
     );
   }
@@ -84,8 +84,12 @@ export function GuideBlastRadius({
             counts={[
               gt`${{ changed }} changed`,
               gt`${{ dependents }} may be affected`,
-              gt`${{ dependencies }} used`,
-              gt`${plural({ tests }, { one: part`${{ tests }} test`, other: part`${{ tests }} tests` })}`,
+              ...(dependencies > 0 ? [gt`${{ dependencies }} used`] : []),
+              ...(tests > 0
+                ? [
+                    gt`${plural({ tests }, { one: part`${{ tests }} test`, other: part`${{ tests }} tests` })}`,
+                  ]
+                : []),
             ]}
           />
           <ul className="flex flex-wrap gap-x-4 gap-y-1">
@@ -95,7 +99,7 @@ export function GuideBlastRadius({
             </li>
             <li className="flex items-center gap-1.5">
               <span aria-hidden className="w-5 border-t border-dashed border-current" />
-              <T>Inferred by the agent</T>
+              <T>Not confirmed</T>
             </li>
           </ul>
         </GuideMapPanel>

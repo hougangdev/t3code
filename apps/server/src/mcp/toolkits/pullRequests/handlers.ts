@@ -20,6 +20,7 @@ import {
   type PullRequestState,
   PullRequestListCursors,
 } from "@t3tools/contracts/pullRequest";
+import type { PullRequestReviewGuideRun } from "@t3tools/contracts/pullRequestReviewGuide";
 import {
   type SourceControlFailureReason,
   SourceControlProviderError,
@@ -702,6 +703,8 @@ const make = Effect.gen(function* () {
     number: target.number,
   });
 
+  const withoutDraft = ({ draft: _, ...run }: PullRequestReviewGuideRun) => run;
+
   const guideFailureDetail = (error: { readonly message: string }) =>
     "detail" in error && typeof error.detail === "string" ? error.detail : error.message;
 
@@ -1378,31 +1381,30 @@ const make = Effect.gen(function* () {
           });
         }
         const target = entry.target;
-        const result = yield* reviewGuides.get(guideReference(project, target)).pipe(
-          Effect.mapError((error) =>
-            entry.project === undefined &&
-            error._tag === "PullRequestUnavailableError" &&
-            (error.reason === "provider-unsupported" ||
-              error.reason === "repository-without-project")
-              ? new PullRequestProjectNotFoundError({ repository: target.repository })
-              : new PullRequestGuideFailedError({
-                  detail: guideFailureDetail(error),
-                  cause: error,
-                }),
-          ),
-        );
+        const { guide, run, currentHeadSha } = yield* reviewGuides
+          .get(guideReference(project, target))
+          .pipe(
+            Effect.mapError((error) =>
+              entry.project === undefined &&
+              error._tag === "PullRequestUnavailableError" &&
+              (error.reason === "provider-unsupported" ||
+                error.reason === "repository-without-project")
+                ? new PullRequestProjectNotFoundError({ repository: target.repository })
+                : new PullRequestGuideFailedError({
+                    detail: guideFailureDetail(error),
+                    cause: error,
+                  }),
+            ),
+          );
         return {
           host: entry.target.host,
           repository: entry.target.repository,
           number: entry.target.number,
           url: entry.target.url,
-          guide: result.guide,
-          run: result.run,
-          currentHeadSha: result.currentHeadSha,
-          stale:
-            result.guide !== null &&
-            result.currentHeadSha !== null &&
-            result.guide.headSha !== result.currentHeadSha,
+          guide,
+          run: run === null ? null : withoutDraft(run),
+          currentHeadSha,
+          stale: guide !== null && currentHeadSha !== null && guide.headSha !== currentHeadSha,
         };
       }),
     ),

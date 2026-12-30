@@ -14,6 +14,7 @@ import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { PullRequestActivity, PullRequestRef } from "@t3tools/contracts/pullRequest";
 import type {
+  PullRequestReviewGuide,
   PullRequestReviewGuideIncomplete,
   PullRequestReviewGuidePart,
 } from "@t3tools/contracts/pullRequestReviewGuide";
@@ -191,6 +192,7 @@ const makeService = (input: {
   readonly locator?: RepositoryIdentity["locator"];
   readonly worktreesDirectory?: string;
   readonly gitDriver?: GitVcsDriver.GitVcsDriver["Service"];
+  readonly checksClaims?: boolean;
 }) =>
   Effect.gen(function* () {
     const prHarness = yield* makePullRequestServiceHarness({
@@ -252,6 +254,7 @@ const makeService = (input: {
       Layer.provide(
         ServerSettings.layerTest({
           reviewGuidesEnabled: true,
+          reviewGuideClaimChecksEnabled: input.checksClaims ?? false,
           ...(input.worktreesDirectory === undefined
             ? {}
             : { worktreesDirectory: input.worktreesDirectory }),
@@ -279,14 +282,20 @@ const layerBase = Layer.mergeAll(
 // ends; the run records its outcome synchronously right after.
 const watchRuns = Effect.gen(function* () {
   const ended = yield* Queue.unbounded<void>();
+  const shown = yield* Queue.unbounded<void>();
+  const queueOf = new Map([
+    ["PullRequestReviewGuideService.write", ended],
+    ["PullRequestReviewGuideService.showAnswer", shown],
+  ]);
   const tracer = Tracer.make({
     span: (options) => {
       const span = new Tracer.NativeSpan(options);
-      if (options.name !== "PullRequestReviewGuideService.write") return span;
+      const queue = queueOf.get(options.name);
+      if (queue === undefined) return span;
       const end = span.end.bind(span);
       span.end = (endTime, exit) => {
         end(endTime, exit);
-        Queue.offerUnsafe(ended, undefined);
+        Queue.offerUnsafe(queue, undefined);
       };
       return span;
     },
@@ -296,6 +305,11 @@ const watchRuns = Effect.gen(function* () {
       service: PullRequestReviewGuideService.PullRequestReviewGuideService["Service"],
       input: PullRequestRef,
     ) => service.generate(input).pipe(Effect.withTracer(tracer)),
+    partsShown: (
+      count: number,
+      service: PullRequestReviewGuideService.PullRequestReviewGuideService["Service"],
+      input: PullRequestRef,
+    ) => Queue.takeN(shown, count).pipe(Effect.andThen(service.get(input))),
     settled: (
       service: PullRequestReviewGuideService.PullRequestReviewGuideService["Service"],
       input: PullRequestRef,
@@ -600,8 +614,9 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
     }),
   );
 
-  it.effect("writes the parts at the same time and reports each one as it finishes", () =>
+  it.effect("writes the parts at the same time and shows each one as it finishes", () =>
     Effect.gen(function* () {
+      const unreviewed = { ...reference, number: 21 };
       const repositories = yield* makeRepositories;
       const stored = yield* Deferred.make<void>();
       const started = yield* Queue.unbounded<PullRequestReviewGuidePart>();
@@ -619,25 +634,136 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
           ),
       });
       const runs = yield* watchRuns;
-      yield* runs.generate(service, reference);
+      yield* runs.generate(service, unreviewed);
       assert.sameMembers(yield* Queue.takeN(started, 4), [
         "layers",
         "file-reviews",
         "blast-radius",
         "architecture",
       ]);
-      const { run } = yield* service.get(reference).pipe(
-        Effect.repeat({
-          until: ({ run }) => run?._tag === "Running" && run.finishedParts?.length === 3,
-        }),
-      );
+      const { run } = yield* runs.partsShown(3, service, unreviewed);
       assert.sameMembers(run?._tag === "Running" ? [...(run.finishedParts ?? [])] : [], [
         "file-reviews",
         "blast-radius",
         "architecture",
       ]);
+      const draft = run?._tag === "Running" ? run.draft : undefined;
+      assert.deepStrictEqual(draft?.stops, []);
+      assert.deepStrictEqual(draft?.fileReviews, []);
+      assert.isNull(draft?.architecture);
+      assert.isUndefined(draft?.incomplete);
       yield* Deferred.succeed(layersMayFinish, undefined);
-      assert.isNull((yield* runs.settled(service, reference)).run);
+      const written = yield* runs.settled(service, unreviewed);
+      assert.isNull(written.run);
+      assert.strictEqual(written.guide?.stops[0]?.title, "Add the feature");
+      assert.strictEqual(written.guide?.generatedAt, draft?.generatedAt);
+    }),
+  );
+
+  it.effect("sends no draft while the last review is still there to read", () =>
+    Effect.gen(function* () {
+      const reviewed = { ...reference, number: 24 };
+      const repositories = yield* makeRepositories;
+      const stored = yield* Deferred.make<void>();
+      const layersMayFinish = yield* Deferred.make<void>();
+      let layers = finished;
+      const service = yield* makeService({
+        ...repositories,
+        stored,
+        generate: ({ part }) => (part === "layers" ? layers : maps[part]),
+      });
+      const runs = yield* watchRuns;
+      yield* runs.generate(service, reviewed);
+      yield* runs.partsShown(4, service, reviewed);
+      yield* runs.settled(service, reviewed);
+      layers = Deferred.await(layersMayFinish).pipe(Effect.andThen(finished));
+      yield* runs.generate(service, reviewed);
+      const { guide, run } = yield* runs.partsShown(3, service, reviewed);
+      assert.strictEqual(guide?.stops[0]?.title, "Add the feature");
+      assert.strictEqual(run?._tag === "Running" ? run.finishedParts?.length : 0, 3);
+      assert.isUndefined(run?.draft);
+      yield* Deferred.succeed(layersMayFinish, undefined);
+      yield* runs.settled(service, reviewed);
+    }),
+  );
+
+  it.effect("keeps the finished parts of a review whose layers failed", () =>
+    Effect.gen(function* () {
+      const unreviewed = { ...reference, number: 22 };
+      const repositories = yield* makeRepositories;
+      const stored = yield* Deferred.make<void>();
+      const layersMayFail = yield* Deferred.make<void>();
+      const service = yield* makeService({
+        ...repositories,
+        stored,
+        generate: ({ part }) =>
+          part === "layers"
+            ? Deferred.await(layersMayFail).pipe(Effect.andThen(failed))
+            : maps[part],
+      });
+      const runs = yield* watchRuns;
+      yield* runs.generate(service, unreviewed);
+      yield* runs.partsShown(3, service, unreviewed);
+      yield* Deferred.succeed(layersMayFail, undefined);
+      const { run } = yield* runs.settled(service, unreviewed);
+      assert.strictEqual(run?._tag, "Failed");
+      assert.deepStrictEqual(run?.draft?.stops, []);
+      assert.deepStrictEqual(run?.draft?.fileReviews, []);
+      assert.isNull(run?.draft?.blastRadius);
+    }),
+  );
+
+  it.effect("corrects a finished part once its claims are checked", () =>
+    Effect.gen(function* () {
+      const unreviewed = { ...reference, number: 23 };
+      const repositories = yield* makeRepositories;
+      const stored = yield* Deferred.make<void>();
+      const checkMayFinish = yield* Deferred.make<void>();
+      const service = yield* makeService({
+        ...repositories,
+        stored,
+        checksClaims: true,
+        generate: ({ part, claimsToCheck }) =>
+          claimsToCheck !== undefined
+            ? Deferred.await(checkMayFinish).pipe(
+                Effect.as({
+                  checkedClaims: Object.keys(claimsToCheck).map((id) => ({
+                    id,
+                    verdict: "wrong" as const,
+                    correction: "Writes ten lines.",
+                    status: null,
+                  })),
+                }),
+              )
+            : part === "layers"
+              ? finished
+              : part === "file-reviews"
+                ? Effect.succeed({
+                    fileReviews: [
+                      {
+                        path: "feature.txt",
+                        purpose: "",
+                        change: "Writes nine lines.",
+                        signals: [{ kind: "maintainer", note: "named by the maintainer" }],
+                        callers: [],
+                        lines: [],
+                      },
+                    ],
+                  })
+                : maps[part],
+      });
+      const runs = yield* watchRuns;
+      yield* runs.generate(service, unreviewed);
+      const { run } = yield* runs.partsShown(4, service, unreviewed);
+      const changeIn = (guide: PullRequestReviewGuide | null | undefined) =>
+        guide?.fileReviews?.[0]?.change;
+      assert.strictEqual(
+        changeIn(run?._tag === "Running" ? run.draft : null),
+        "Writes nine lines.",
+      );
+      yield* Deferred.succeed(checkMayFinish, undefined);
+      const written = yield* runs.settled(service, unreviewed);
+      assert.strictEqual(changeIn(written.guide), "Writes ten lines.");
     }),
   );
 

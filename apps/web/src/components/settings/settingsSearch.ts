@@ -1630,6 +1630,14 @@ const SETTINGS_ROWS = [
     scope: "project-defaults",
   },
   {
+    id: "review-guide-claim-checks",
+    title: msg("Check Lighthouse claims"),
+    to: "/settings/source-control",
+    targetId: "review-guides",
+    searchTerms: [msg("pull request pr guided review guide accuracy verify usage")],
+    environmentOnly: true,
+  },
+  {
     id: "review-guide-instructions",
     title: msg("Lighthouse instructions"),
     to: "/settings/source-control",
@@ -1929,6 +1937,7 @@ const SETTINGS_SUBSECTIONS = {
       "source-control-writing-style",
       "review-guides",
       "review-guide-model",
+      "review-guide-claim-checks",
       "review-guide-instructions",
       "follow-change-request-templates",
       "source-control-writer-model",

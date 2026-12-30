@@ -90,8 +90,8 @@ export type GuideNoticeInput = Pick<
 
 /** apps/mobile's guideNoticeState. */
 export function guideNoticeState(state: GuideNoticeInput, resolve: MessageResolver) {
-  const { guide, stale, failure } = reviewGuideState(state.data);
-  if (state.running)
+  const { guide, guideWithStops, showsDraftStops, stale, failure } = reviewGuideState(state.data);
+  if (state.running && !showsDraftStops)
     return {
       kind: "writing" as const,
       title: resolve(msg("Rewriting guide")),
@@ -136,10 +136,10 @@ export function guideNoticeState(state: GuideNoticeInput, resolve: MessageResolv
       action: resolve(msg("Rewrite guide")),
     };
   return {
-    kind: guide ? ("ready" as const) : ("empty" as const),
+    kind: guideWithStops ? ("ready" as const) : ("empty" as const),
     title: resolve(msg("Review guide")),
     description: resolve(
-      msg("Get a tour of the change, with code excerpts and notes on what needs a closer look."),
+      msg("Read the change in order, one stop at a time, with the code each stop is about."),
     ),
     action: resolve(msg("Write guide")),
   };

@@ -29,14 +29,6 @@ import { CardGroup, CardRow, ErrorText } from "../PullRequestUI.tsx";
 import { CodeExcerpt, GuideNoticeCard } from "./PullRequestGuide.tsx";
 import { guideNoticeState, useReviewGuide } from "./useReviewGuide.ts";
 
-const ATTENTION_LABELS = {
-  tradeoff: msg("A tradeoff to weigh"),
-  contract: msg("A contract to check"),
-  product: msg("A product call"),
-  risk: msg("A risk to judge"),
-  accessibility: msg("An accessibility call"),
-} as const;
-
 /** apps/mobile's PullRequestGuideStopScreen: one stop of the review guide's tour. */
 export function PullRequestGuideStopScreen() {
   const m = useMessages();
@@ -50,7 +42,7 @@ export function PullRequestGuideStopScreen() {
   );
   const permissions = usePullRequestPermissions(params.environmentId, pr);
   const canReview = permissions.verdicts.length > 0 && pr?.headSha === params.guideHeadSha;
-  const { guide, stale } = reviewGuideState(state.data);
+  const { guideWithStops: guide, stale } = reviewGuideState(state.data);
   const stopCount = guide?.stops.length ?? 0;
   const position = Math.max(0, Math.min(params.position, stopCount - 1));
   const stop = guide?.stops[position];
@@ -120,21 +112,6 @@ export function PullRequestGuideStopScreen() {
         {stop.title}
       </Text>
       {stop.summary.trim() === "" ? null : <ForgeMarkdown key="summary" text={stop.summary} />}
-      {stop.attention ? (
-        <View
-          key="attention"
-          layout={{ padding: 16, gap: 12, borderWidth: 1 }}
-          style={{ background: theme.groupedCard, cornerRadius: 12, borderColor: theme.border }}
-        >
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Icon name="eye" size={17} color={theme.iconMuted} />
-            <Text fontSize={14} fontWeight="semibold" color={theme.foreground}>
-              {m(ATTENTION_LABELS[stop.attention.kind])}
-            </Text>
-          </View>
-          <ForgeMarkdown text={stop.attention.note} />
-        </View>
-      ) : null}
       {stale ? (
         <Text key="stale" fontSize={14} color={theme.muted} numberOfLines={0}>
           {m(msg("Excerpts are hidden until the guide is rewritten for the current head."))}

@@ -1,7 +1,14 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
+import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
 import { describe, expect, it } from "vite-plus/test";
 
-import { excerptRows, fileDiffRows, guideDiffFiles, rowsToPatch } from "./reviewGuideTour.js";
+import {
+  excerptRows,
+  fileDiffRows,
+  guideDiffFiles,
+  reviewGuideState,
+  rowsToPatch,
+} from "./reviewGuideTour.js";
 
 const PATCH = `diff --git a/src/tray.ts b/src/tray.ts
 --- a/src/tray.ts
@@ -147,4 +154,50 @@ rename to new.ts
     expect(after.get("old.ts")).toBe(after.get("new.ts"));
     expect(after.get("src/tray.ts")).toBe(before.get("src/tray.ts"));
   });
+});
+
+it("offers an unfinished review for the tour only once its stops are written", () => {
+  const draft = {
+    headSha: "head",
+    generatedAt: "2026-11-07T00:00:00.000Z",
+    modelSelection: { instanceId: "codex", model: "gpt-6.1-sol" },
+    stops: [],
+    fileReviews: [],
+  } as unknown as PullRequestReviewGuide;
+  const stop = { title: "First" } as PullRequestReviewGuide["stops"][number];
+  const stateWith = (written: PullRequestReviewGuide, currentHeadSha = "head") =>
+    reviewGuideState({
+      guide: null,
+      run: { _tag: "Running", headSha: "head", startedAt: draft.generatedAt, draft: written },
+      currentHeadSha,
+    });
+  expect(stateWith(draft)).toMatchObject({ guide: null, draft, guideWithStops: null });
+  expect(stateWith(draft).stale).toBe(false);
+  expect(stateWith(draft, "newer").stale).toBe(true);
+  const withStops = { ...draft, stops: [stop] };
+  expect(stateWith(withStops)).toMatchObject({ guide: null, guideWithStops: withStops });
+});
+
+it("keeps the finished parts of a failed review until the pull request changes", () => {
+  const draft = {
+    headSha: "head",
+    generatedAt: "2026-11-07T00:00:00.000Z",
+    modelSelection: { instanceId: "codex", model: "gpt-6.1-sol" },
+    stops: [],
+    fileReviews: [],
+  } as unknown as PullRequestReviewGuide;
+  const stateAt = (currentHeadSha: string) =>
+    reviewGuideState({
+      guide: null,
+      run: {
+        _tag: "Failed",
+        headSha: "head",
+        failedAt: draft.generatedAt,
+        detail: "The agent did not answer.",
+        draft,
+      },
+      currentHeadSha,
+    });
+  expect(stateAt("head")).toMatchObject({ draft, failure: "The agent did not answer." });
+  expect(stateAt("newer")).toMatchObject({ draft: null, failure: null });
 });

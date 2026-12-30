@@ -1,36 +1,31 @@
-import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
-import { rankedFileGroups } from "@t3tools/client-runtime/review-guide-files";
-import { firstStopShowing } from "@t3tools/client-runtime/review-guide-map";
-import { stopFilePaths } from "@t3tools/client-runtime/review-guide-tour";
-import { part, plural, T, useGT, Var } from "gt-react";
-import { ArrowRightIcon, CheckIcon, ChevronRightIcon } from "lucide-react";
+import type { RankedFileGroup } from "@t3tools/client-runtime/review-guide-files";
+import { part, plural, T, useGT } from "gt-react";
+import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon } from "lucide-react";
 
 import { Button } from "../../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
+import { OpenLayerButton } from "./GuideButtons";
 import { GuideFileReasons } from "./GuideFileReasons";
 import { GuideFileScore } from "./GuideFileScore";
 import { GuideProse } from "./GuideProse";
 
 export function GuideReadFirst({
-  guide,
+  readFirst,
+  groups,
+  layerOf,
   isFileViewed,
   onOpenFile,
   onAsk,
 }: {
-  guide: PullRequestReviewGuide;
+  readFirst: RankedFileGroup["files"];
+  groups: ReadonlyArray<RankedFileGroup>;
+  layerOf: (path: string) => number | null;
   isFileViewed: (path: string) => boolean;
-  onOpenFile: (stopIndex: number, path: string, line: number | null) => void;
+  onOpenFile: (stopIndex: number | null, path: string, line: number | null) => void;
   onAsk: ((stopIndex: number, question: string) => void) | null;
 }) {
   const gt = useGT();
-  const { stops, fileReviews } = guide;
-  if (fileReviews === undefined) return null;
-  const paths = [...new Set(stops.flatMap(stopFilePaths))];
-  const groups = rankedFileGroups(paths, fileReviews);
-  const readFirst = groups.flatMap(({ kind, files }) =>
-    kind === "close" || kind === "read" ? files : [],
-  );
-  const countIn = (group: (typeof groups)[number]["kind"]) =>
+  const countIn = (group: RankedFileGroup["kind"]) =>
     groups.find(({ kind }) => kind === group)?.files.length ?? 0;
   const skim = countIn("skim");
   const tests = countIn("tests");
@@ -41,10 +36,10 @@ export function GuideReadFirst({
         <T>Read first</T>
       </h3>
       {readFirst.length === 0 ? null : (
-        <ul key={guide.generatedAt} className="flex flex-col rounded-lg border border-border/60">
+        <ul className="flex flex-col rounded-lg border border-border/60">
           {readFirst.map(({ path, score, review }, index) => {
-            const stopIndex = firstStopShowing(stops, [path]);
-            if (score === null || review === null || stopIndex === null) return null;
+            const stopIndex = layerOf(path);
+            if (score === null || review === null) return null;
             return (
               <li key={path} className="border-border/60 not-first:border-t">
                 <Collapsible defaultOpen={index === 0}>
@@ -77,18 +72,27 @@ export function GuideReadFirst({
                       <GuideFileReasons
                         review={review}
                         onShowLine={(line) => onOpenFile(stopIndex, path, line)}
-                        onAsk={onAsk === null ? null : (question) => onAsk(stopIndex, question)}
+                        onAsk={
+                          onAsk === null || stopIndex === null
+                            ? null
+                            : (question) => onAsk(stopIndex, question)
+                        }
                       />
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => onOpenFile(stopIndex, path, null)}
-                      >
-                        <ArrowRightIcon aria-hidden />
-                        <T>
-                          Open in layer <Var>{stopIndex + 1}</Var>
-                        </T>
-                      </Button>
+                      {stopIndex === null ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => onOpenFile(null, path, null)}
+                        >
+                          <ArrowUpRightIcon aria-hidden />
+                          <T>Open in Code</T>
+                        </Button>
+                      ) : (
+                        <OpenLayerButton
+                          stopIndex={stopIndex}
+                          onClick={() => onOpenFile(stopIndex, path, null)}
+                        />
+                      )}
                     </div>
                   </CollapsiblePanel>
                 </Collapsible>

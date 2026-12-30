@@ -14,8 +14,8 @@ export function guideNoticeState(
   },
   resolve: MessageResolver = mSource,
 ) {
-  const { guide, stale, failure } = reviewGuideState(state.data);
-  if (state.running && !state.error) {
+  const { guide, guideWithStops, showsDraftStops, stale, failure } = reviewGuideState(state.data);
+  if (state.running && !state.error && !showsDraftStops) {
     return {
       kind: "writing" as const,
       title: resolve(msg("Rewriting guide")),
@@ -65,10 +65,10 @@ export function guideNoticeState(
     };
   }
   return {
-    kind: guide ? ("ready" as const) : ("empty" as const),
+    kind: guideWithStops ? ("ready" as const) : ("empty" as const),
     title: resolve(msg("Review guide")),
     description: resolve(
-      msg("Get a tour of the change, with code excerpts and notes on what needs a closer look."),
+      msg("Read the change in order, one stop at a time, with the code each stop is about."),
     ),
     action: resolve(msg("Write guide")),
   };

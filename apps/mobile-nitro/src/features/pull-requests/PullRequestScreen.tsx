@@ -679,7 +679,7 @@ const renderers: ListRenderers<Rows> = {
 /** The Guide tab's rows: its notice, then the outline of the written guide. */
 function guideListItems(state: GuideNoticeInput, resolve: MessageResolver): Array<ListItem<Rows>> {
   const items: Array<ListItem<Rows>> = [];
-  const { guide, stale } = reviewGuideState(state.data);
+  const { guideWithStops: guide, stale } = reviewGuideState(state.data);
   const notice = guideNoticeState(state, resolve);
   if (notice.kind !== "ready")
     items.push({
@@ -1376,7 +1376,7 @@ export function PullRequestScreen() {
         else void guide.write();
       },
       openGuideStop: (position) => {
-        const written = guide.data?.guide;
+        const written = reviewGuideState(guide.data).guideWithStops;
         if (written)
           navigation.push("PullRequestGuideStop", {
             ...params,

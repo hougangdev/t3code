@@ -4,10 +4,8 @@ import type {
 } from "@t3tools/contracts/pullRequestReviewGuide";
 import { SIGNAL_POINTS } from "@t3tools/client-runtime/review-guide-files";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { MessageCircleQuestionIcon } from "lucide-react";
 
-import { Badge } from "../../ui/badge";
-import { Button } from "../../ui/button";
+import { AskAgentButton } from "./GuideButtons";
 import { GuideProse } from "./GuideProse";
 
 const SIGNAL_LABELS = {
@@ -46,21 +44,21 @@ export function GuideFileReasons({
           <GuideProse text={change} plain />
         </p>
       )}
-      <ul aria-label={gt`Why this score`} className="flex max-w-full flex-wrap gap-1">
+      <ul
+        aria-label={gt`Why this score`}
+        className="flex max-w-full flex-col gap-0.5 text-muted-foreground"
+      >
         {signals.map(({ kind, note }) => (
-          <li key={kind} className="flex min-w-0">
-            <Badge
-              variant="outline"
-              className="h-auto min-w-0 shrink flex-wrap justify-start whitespace-normal"
-            >
-              {resolve(SIGNAL_LABELS[kind])}
-              {note.trim() === "" ? null : (
-                <span dir="auto" className="font-normal text-muted-foreground">
+          <li key={kind}>
+            <span className="font-medium text-foreground">{resolve(SIGNAL_LABELS[kind])}</span>{" "}
+            {note.trim() === "" ? null : (
+              <>
+                <span dir="auto">
                   <GuideProse text={note} plain />
-                </span>
-              )}
-              <span className="tabular-nums">+{SIGNAL_POINTS[kind]}</span>
-            </Badge>
+                </span>{" "}
+              </>
+            )}
+            <span className="text-xs tabular-nums">+{SIGNAL_POINTS[kind]}</span>
           </li>
         ))}
       </ul>
@@ -83,21 +81,14 @@ export function GuideFileReasons({
         </ul>
       )}
       {question === undefined ? null : (
-        <div className="flex w-full min-w-0 items-start gap-3 border-s-2 border-warning ps-2.5">
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="text-xs text-muted-foreground">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <p dir="auto" className="min-w-0">
+            <span className="text-muted-foreground">
               <T>Ask while reading</T>
-            </span>
-            <p dir="auto">
-              <GuideProse text={question} plain />
-            </p>
-          </div>
-          {onAsk === null ? null : (
-            <Button size="xs" variant="outline" onClick={() => onAsk(question)}>
-              <MessageCircleQuestionIcon aria-hidden />
-              <T>Ask an agent</T>
-            </Button>
-          )}
+            </span>{" "}
+            <GuideProse text={question} plain />
+          </p>
+          {onAsk === null ? null : <AskAgentButton onClick={() => onAsk(question)} />}
         </div>
       )}
     </div>

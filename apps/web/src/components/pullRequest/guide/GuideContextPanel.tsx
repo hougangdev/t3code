@@ -7,7 +7,6 @@ import {
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
-  EyeIcon,
   FocusIcon,
   MessageCircleQuestionIcon,
   MessageSquareIcon,
@@ -17,7 +16,6 @@ import { useState } from "react";
 import { cn } from "~/lib/utils";
 import { basenameOfPath } from "~/pierre-icons";
 
-import { Alert, AlertDescription, AlertTitle } from "../../ui/alert";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
@@ -25,7 +23,6 @@ import { Toggle } from "../../ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "../../ui/toggle-group";
 import { getReviewPositionAnchor, PendingReviewCommentCard } from "../PullRequestReviewAnnotation";
 import type { PendingReviewComment } from "../pullRequestReviewStore";
-import { ATTENTION_LABELS } from "./attentionLabels";
 import { lineRangeLabel, type LayerLines, type LayerSummary } from "./GuideLayer.logic";
 import { GuideProse } from "./GuideProse";
 
@@ -211,17 +208,6 @@ export function GuideContextPanel({
           )
         ) : (
           <>
-            {stop.attention !== null ? (
-              <Alert controlAlignment="first-line">
-                <EyeIcon />
-                <AlertTitle>{resolve(ATTENTION_LABELS[stop.attention.kind])}</AlertTitle>
-                <AlertDescription>
-                  <div>
-                    <GuideProse text={stop.attention.note} />
-                  </div>
-                </AlertDescription>
-              </Alert>
-            ) : null}
             {shown.map((summary) => (
               <SummaryCard
                 key={summary.key}

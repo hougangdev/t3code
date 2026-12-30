@@ -238,8 +238,17 @@ it("goes from the overview to a part on the blast radius map, asks about it and 
           summary: "Now takes longer to give up.",
           path: "src/client.ts",
         },
+        {
+          id: "page",
+          name: "statusPage",
+          kind: "page",
+          role: "dependent",
+          summary: "Shows the time left.",
+          path: null,
+        },
       ],
       links: [
+        { from: "page", to: "retry", label: "shows", citation: null },
         {
           from: "client",
           to: "retry",
@@ -284,6 +293,10 @@ it("goes from the overview to a part on the blast radius map, asks about it and 
 
   await userEvent.keyboard("j");
   const map = screen.getByRole("group", { name: "Blast radius map" });
+  await userEvent.click(map.getByRole("button", { name: /statusPage/u }));
+  await expect
+    .element(screen.getByText("Not confirmed. Lighthouse cited no code for this."))
+    .toBeVisible();
   await userEvent.click(map.getByRole("button", { name: /apiClient/u }));
   await expect.element(screen.getByText("Now takes longer to give up.")).toBeVisible();
   await expect
@@ -295,7 +308,6 @@ it("goes from the overview to a part on the blast radius map, asks about it and 
       index: null,
       title: "apiClient",
       summary: "Now takes longer to give up.",
-      attention: null,
       excerpts: [expect.objectContaining({ path: "src/client.ts", start: 4, end: 4, side: "new" })],
     },
     "",
@@ -307,6 +319,71 @@ it("goes from the overview to a part on the blast radius map, asks about it and 
   const dependsOn = screen.getByRole("group", { name: "Depends on" });
   await userEvent.click(dependsOn.getByRole("button", { name: "Layer 1" }));
   await expect.element(screen.getByText("Prose for the first layer.")).toBeVisible();
+});
+
+it("shows the files to read first before the layers are written", async () => {
+  const startedAt = "2026-11-07T00:00:00.000Z";
+  const draft: PullRequestReviewGuide = {
+    ...threeStopGuide,
+    generatedAt: startedAt,
+    stops: [],
+    fileReviews: [
+      {
+        path: "src/retry.ts",
+        purpose: "Sends a request again after a failure.",
+        change: "Waits before each attempt.",
+        signals: [
+          { kind: "logic", note: "Loop decides when to stop" },
+          { kind: "auth", note: "Resends the sign-in token" },
+        ],
+        lines: [],
+      },
+    ],
+  };
+  const answer = (parts: ReadonlyArray<"file-reviews" | "layers">, written: typeof draft) =>
+    vi.mocked(useReviewGuideWriter).mockReturnValue({
+      query: { isPending: false, error: null } as never,
+      data: {
+        guide: null,
+        run: { _tag: "Running", headSha: "head", startedAt, finishedParts: parts, draft: written },
+        currentHeadSha: "head",
+      },
+      running: true,
+      canWrite: true,
+      write: async () => {},
+    });
+  const onOpenFile = vi.fn();
+  const tab = (
+    <PullRequestGuideTab
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ ...reference, number: 4 }}
+      title="Test pull request"
+      workspaceRoot="/workspace"
+      active
+      getShortcutContext={getShortcutContext}
+      changes={{ additions: 12, deletions: 3, changedFiles: 2 }}
+      viewedFiles={false}
+      canComment={false}
+      rangeComments={false}
+      completionScope={null}
+      onAskAboutLines={null}
+      onAskAboutGuide={null}
+      onFinishReview={null}
+      onOpenFile={onOpenFile}
+    />
+  );
+  answer(["file-reviews"], draft);
+  await using screen = await render(<div key="page">{tab}</div>);
+  const reviewTour = screen.getByRole("navigation", { name: "Review tour" });
+  await expect.element(reviewTour.getByRole("button", { name: "Overview" })).toBeVisible();
+  expect(reviewTour.getByRole("button", { name: /First/u }).elements()).toEqual([]);
+  await userEvent.click(screen.getByRole("button", { name: "Open in Code" }));
+  expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("src/retry.ts");
+
+  answer(["file-reviews", "layers"], { ...draft, stops: threeStopGuide.stops });
+  await screen.rerender(<section key="page">{tab}</section>);
+  await expect.element(reviewTour.getByRole("button", { name: /First/u })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Read first" })).toBeVisible();
 });
 
 const retryPatch = `diff --git a/src/retry.ts b/src/retry.ts
@@ -475,7 +552,7 @@ it("says which file to read first and why, then opens it at the line to start fr
   await expect.element(readFirst.getByText("Read closely, score 7")).toBeInTheDocument();
   await expect
     .element(readFirst.getByRole("list", { name: "Why this score" }))
-    .toHaveTextContent("Sign-in or security+3Used by other code+2Used by many files14+2");
+    .toHaveTextContent("Sign-in or security +3Used by other code +2Used by many files 14 +2");
   await expect.element(readFirst.getByText("1 to skim · 1 test · 1 generated")).toBeVisible();
   await userEvent.click(readFirst.getByRole("button", { name: "Ask an agent" }));
   expect(onAskAboutGuide).toHaveBeenCalledExactlyOnceWith(
@@ -547,7 +624,7 @@ it("says what an unfinished review is missing, on the review and on the missing 
     );
 
   await userEvent.keyboard("j");
-  await expect.element(screen.getByText("Lighthouse did not finish this map.")).toBeVisible();
+  await expect.element(screen.getByText("Lighthouse did not finish this part.")).toBeVisible();
   await userEvent.keyboard("j");
   await expect
     .element(screen.getByText("This change does not add, remove or rewire any part of the system."))
@@ -598,4 +675,61 @@ it("shows which parts of a running review are done", async () => {
   expect(
     ["Layers", "Files to read first", "Blast radius", "Architecture impact"].map(isDone),
   ).toEqual([false, true, false, true]);
+});
+
+it("keeps the finished parts readable when the rest of a review fails", async () => {
+  vi.mocked(useReviewGuideWriter).mockReturnValue({
+    query: { isPending: false, error: null } as never,
+    data: {
+      guide: null,
+      run: {
+        _tag: "Failed",
+        headSha: "head",
+        failedAt: "2026-11-07T00:01:00.000Z",
+        detail: "The agent did not answer.",
+        draft: {
+          ...threeStopGuide,
+          stops: [],
+          fileReviews: [
+            {
+              path: "src/retry.ts",
+              purpose: "Sends a request again after a failure.",
+              change: "Waits before each attempt.",
+              signals: [{ kind: "logic", note: "Loop decides when to stop" }],
+              lines: [],
+            },
+          ],
+        },
+      },
+      currentHeadSha: "head",
+    },
+    running: false,
+    canWrite: true,
+    write: async () => {},
+  });
+  await using screen = await render(
+    <PullRequestGuideTab
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ ...reference, number: 8 }}
+      title="Test pull request"
+      workspaceRoot="/workspace"
+      active
+      getShortcutContext={getShortcutContext}
+      changes={{ additions: 12, deletions: 3, changedFiles: 2 }}
+      viewedFiles={false}
+      canComment={false}
+      rangeComments={false}
+      completionScope={null}
+      onAskAboutLines={null}
+      onAskAboutGuide={null}
+      onFinishReview={null}
+      onOpenFile={() => {}}
+    />,
+  );
+  await expect
+    .element(screen.getByText("You can still read the parts that were done."))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Run again" })).toBeVisible();
+  await expect.element(screen.getByText("Sends a request again after a failure.")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Open in Code" })).toBeVisible();
 });
