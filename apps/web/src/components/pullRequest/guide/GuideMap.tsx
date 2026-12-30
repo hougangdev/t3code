@@ -86,6 +86,7 @@ export interface GuideMapActions {
 export function GuideMap({
   map,
   layout,
+  focus,
   label,
   insets,
   panel,
@@ -102,6 +103,7 @@ export function GuideMap({
 }: {
   map: GuideMapData;
   layout: GuideMapLayout;
+  focus: GuideMapBox | undefined;
   label: string;
   insets: CanvasInsets;
   panel: ReactNode;
@@ -117,11 +119,11 @@ export function GuideMap({
   const cards = map.groups.flatMap((group) => group.cards);
   const picked = cards.find((card) => card.id === pickedId) ?? null;
   const linksOf = (cardId: string) => map.links.filter((link) => touchesCard(link, cardId));
+  const connectedBoxes = (cardId: string) =>
+    linksOf(cardId).map((link) => layout.cards.get(link.from === cardId ? link.to : link.from)!);
   const pickedLinks = picked === null ? [] : linksOf(picked.id);
   const connected = new Set([picked?.id, ...pickedLinks.flatMap((link) => [link.from, link.to])]);
   const dimmed = (shown: boolean) => picked !== null && !shown && "opacity-30";
-  const firstChanged = cards.find((card) => card.status !== "unchanged");
-  const focus = firstChanged === undefined ? undefined : layout.cards.get(firstChanged.id);
   const names = new Map(cards.map((card) => [card.id, card.name]));
 
   return (
@@ -151,7 +153,7 @@ export function GuideMap({
               onOpenStop={onOpenStop}
               onPick={(cardId) => {
                 setPickedId(cardId);
-                reveal(layout.cards.get(cardId)!);
+                reveal(layout.cards.get(cardId)!, connectedBoxes(cardId));
               }}
               onClose={() => setPickedId(null)}
               onAsk={
@@ -241,10 +243,10 @@ export function GuideMap({
                       return;
                     }
                     setPickedId(active ? null : card.id);
-                    if (!active) reveal(box);
+                    if (!active) reveal(box, connectedBoxes(card.id));
                   }}
                   onFocus={(event) => {
-                    if (event.currentTarget.matches(":focus-visible")) reveal(box);
+                    if (event.currentTarget.matches(":focus-visible")) reveal(box, []);
                   }}
                   className={cn(
                     "pointer-events-auto absolute flex cursor-pointer rounded-lg border bg-card text-left text-card-foreground outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",

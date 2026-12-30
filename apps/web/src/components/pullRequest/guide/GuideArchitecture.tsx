@@ -67,6 +67,10 @@ export function GuideArchitecture({
 
   const everything = architectureMap(architecture, "changes");
   const map = view === "changes" ? everything : architectureMap(architecture, view);
+  const layout = layoutArchitectureMap(everything);
+  const firstChanged = map.groups
+    .flatMap(({ cards }) => cards)
+    .find(({ status }) => status !== "unchanged");
   const countStatus = (status: keyof typeof STATUS_STYLES) =>
     architecture.components.filter((component) => component.status === status).length;
   const added = countStatus("added");
@@ -78,7 +82,8 @@ export function GuideArchitecture({
   return (
     <GuideMap
       map={map}
-      layout={layoutArchitectureMap(everything)}
+      layout={layout}
+      focus={firstChanged === undefined ? undefined : layout.cards.get(firstChanged.id)}
       label={gt`Architecture map`}
       insets={INSETS}
       corner={[

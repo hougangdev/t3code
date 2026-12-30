@@ -77,6 +77,7 @@ const blastRadius: PullRequestReviewGuideBlastRadius = {
 
 it("puts the maps before the stops and leaves them out of a guide written without them", () => {
   expect(guideViews(olderGuide)).toEqual([0, 1, 2]);
+  expect(guideViews({ ...olderGuide, fileReviews: [] })).toContain("overview");
   expect(guideViews({ ...olderGuide, overview: "Adds retries.", blastRadius: null })).toEqual([
     "overview",
     "blast-radius",
@@ -157,6 +158,45 @@ it("lays the blast radius out from what uses the change to what the change uses"
     ...layout.cards.values(),
     ...[...layout.links.values()].map((line) => line.label),
   ]);
+});
+
+it("leads a link around the cards between its two ends", () => {
+  const map = blastRadiusMap({
+    nodes: [
+      node("page", "dependent"),
+      node("client", "dependent"),
+      node("retry", "changed"),
+      node("wait", "changed"),
+      node("clock", "dependency"),
+    ],
+    links: [
+      { from: "retry", to: "wait", label: "calls", citation: null },
+      { from: "page", to: "wait", label: "calls", citation: null },
+      { from: "client", to: "wait", label: "calls", citation: null },
+      { from: "client", to: "clock", label: "reads", citation: null },
+    ],
+  });
+  const layout = layoutBlastRadiusMap(map);
+  const crossed = map.links.flatMap((link) => {
+    const legs = layout.links.get(link.id)!.path.split("M ").slice(1);
+    const segments = legs.flatMap((leg) => {
+      const points = leg
+        .trim()
+        .split(" L ")
+        .map((point) => point.split(" ").map(Number) as [number, number]);
+      return points.slice(1).map((to, index) => [points[index]!, to] as const);
+    });
+    const inside = ([x, y]: readonly [number, number]) =>
+      [...layout.cards].flatMap(([id, box]) =>
+        x > box.x && x < box.x + box.width && y > box.y && y < box.y + box.height ? [id] : [],
+      );
+    return segments.flatMap(([from, to]) =>
+      Array.from({ length: 99 }, (_, step) => (step + 1) / 100).flatMap((share) =>
+        inside([from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share]),
+      ),
+    );
+  });
+  expect(crossed).toEqual([]);
 });
 
 it("starts the blast radius at the change when nothing uses it", () => {

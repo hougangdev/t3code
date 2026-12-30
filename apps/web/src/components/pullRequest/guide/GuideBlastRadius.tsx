@@ -53,6 +53,8 @@ export function GuideBlastRadius({
 
   const everything = blastRadiusMap(blastRadius, resolve);
   const map = expanded ? everything : stackTests(everything, resolve);
+  const layout = layoutBlastRadiusMap(map);
+  const firstChanged = map.groups.find(({ id }) => id === "changed")?.cards[0];
   const countIn = (groupId: string) =>
     everything.groups.find((group) => group.id === groupId)?.cards.length ?? 0;
   const changed = countIn("changed");
@@ -63,7 +65,10 @@ export function GuideBlastRadius({
   return (
     <GuideMap
       map={map}
-      layout={layoutBlastRadiusMap(map)}
+      layout={layout}
+      focus={
+        firstChanged === undefined ? undefined : { ...layout.cards.get(firstChanged.id)!, x: 0 }
+      }
       label={gt`Blast radius map`}
       insets={INSETS}
       onPickStacked={() => setExpanded(true)}
