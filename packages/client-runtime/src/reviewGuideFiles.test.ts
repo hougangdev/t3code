@@ -18,7 +18,7 @@ const shape = (groups: ReturnType<typeof rankedFileGroups>) =>
   groups.map(({ kind, files }) => [kind, ...files.map(({ path, score }) => [path, score])]);
 
 describe("rankedFileGroups", () => {
-  it("puts the highest scores first and keeps tests and generated files out of the ranking", () => {
+  it("puts the highest scores first, breaks ties in review order, and keeps tests and generated files out of the ranking", () => {
     const groups = rankedFileGroups(
       [
         "src/b.ts",
@@ -29,17 +29,21 @@ describe("rankedFileGroups", () => {
         "src/sign.ts",
         "deploy.yml",
         "src/c.ts",
+        "src/retry.ts",
+        "src/page.ts",
       ],
       [
+        review("src/retry.ts", "logic", "large"),
         review("src/sign.ts", "auth", "public-api", "shared", "untested"),
         review("db/001.sql", "schema", "destructive"),
         review("deploy.yml", "deployment"),
         review("src/c.ts", "public-api", "untested"),
+        review("src/page.ts", "logic"),
       ],
     );
     expect(shape(groups)).toEqual([
       ["close", ["src/sign.ts", 9], ["db/001.sql", 6]],
-      ["read", ["src/c.ts", 4]],
+      ["read", ["src/retry.ts", 5], ["src/c.ts", 4], ["src/page.ts", 3]],
       ["skim", ["deploy.yml", 2], ["src/a.ts", null], ["src/b.ts", null]],
       ["tests", ["src/sign.test.ts", null]],
       ["generated", ["pnpm-lock.yaml", null]],

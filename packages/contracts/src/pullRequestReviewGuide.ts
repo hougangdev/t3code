@@ -117,6 +117,7 @@ export const PullRequestReviewGuideBlastRadius = Schema.Struct({
 export type PullRequestReviewGuideBlastRadius = typeof PullRequestReviewGuideBlastRadius.Type;
 
 export const PullRequestReviewGuideSignalKind = Schema.Literals([
+  "logic",
   "auth",
   "schema",
   "maintainer",
