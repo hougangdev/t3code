@@ -1,6 +1,4 @@
 import * as NodeUtil from "node:util";
-import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -17,12 +15,9 @@ import {
 import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 
-import {
-  createAttachmentId,
-  removeAttachmentFiles,
-  resolveAttachmentPathById,
-} from "../attachmentStore.ts";
+import { createAttachmentId, removeAttachmentFiles } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
   comparePictures,
   compareText,
@@ -67,8 +62,7 @@ const encodeVisualCheck = Schema.encodeEffect(VisualCheckJson);
 const refuse = (detail: string, cause?: unknown) =>
   new PullRequestOperationError({ operation: "saveVisualCheck", detail, cause });
 
-const linesOf = (text: string) =>
-  NodeUtil.stripVTControlCharacters(text).replace(/\s+$/u, "").split(/\r?\n/u);
+const linesOf = (text: string) => NodeUtil.stripVTControlCharacters(text).trimEnd().split(/\r?\n/u);
 
 const attachmentIdsIn = (check: PullRequestVisualCheck | null) =>
   (check?.changes ?? []).flatMap(({ before, after }) =>
@@ -117,7 +111,7 @@ export const makeVisualCheckFiles = Effect.gen(function* () {
     const file = yield* fileSystem.realPath(path).pipe(Effect.mapError(unreadable));
     if (readableFolder !== null) {
       const folder = yield* fileSystem.realPath(readableFolder).pipe(Effect.mapError(unreadable));
-      if (!file.startsWith(folder + paths.sep)) {
+      if (!isWithinRoot(paths, file, folder)) {
         return yield* refuse(
           `"${title}": ${path} is outside this thread's folder ${folder}. Copy the picture into it; only full-access threads may pass other paths.`,
         );
@@ -128,6 +122,7 @@ export const makeVisualCheckFiles = Effect.gen(function* () {
       return yield* refuse(`"${title}": ${path} must be a PNG file of at most 20 MB.`);
     }
     const bytes = yield* fileSystem.readFile(file).pipe(Effect.mapError(unreadable));
+    yield* Effect.yieldNow;
     return yield* Effect.try({
       try: () => readPicture(bytes),
       catch: (cause) =>
@@ -178,11 +173,12 @@ export const makeVisualCheckFiles = Effect.gen(function* () {
         : readSubmittedPicture(title, side.path, readableFolder);
     const beforePicture = yield* readSide(before);
     const afterPicture = yield* readSide(after);
+    yield* Effect.yieldNow;
     const compared =
       beforePicture === null || afterPicture === null
-        ? null
+        ? { before: null, after: null }
         : comparePictures(beforePicture, afterPicture);
-    if (compared?._tag === "Same") return yield* looksTheSame;
+    if (compared === null) return yield* looksTheSame;
     if (
       beforePicture !== null &&
       afterPicture !== null &&
@@ -197,9 +193,8 @@ export const makeVisualCheckFiles = Effect.gen(function* () {
         `"${title}": the boxes mark parts that look the same. Move them onto the difference, or leave them out.`,
       );
     }
-    const found = compared?._tag === "Different" ? compared : { before: null, after: null };
-    const beforeBox = before?.box ?? found.before;
-    const afterBox = after?.box ?? found.after;
+    const beforeBox = before?.box ?? compared.before;
+    const afterBox = after?.box ?? compared.after;
     const pictureSide = (
       side: SubmittedSide | null,
       picture: typeof beforePicture,
@@ -213,22 +208,25 @@ export const makeVisualCheckFiles = Effect.gen(function* () {
       picture === null || box === null
         ? 0
         : (box.width * box.height) / (picture.width * picture.height);
+    yield* Effect.yieldNow;
+    const beforeSide = pictureSide(before, beforePicture, beforeBox, afterBox);
+    yield* Effect.yieldNow;
     return {
-      before: pictureSide(before, beforePicture, beforeBox, afterBox),
+      before: beforeSide,
       after: pictureSide(after, afterPicture, afterBox, beforeBox),
       coversMost: Math.max(share(beforePicture, beforeBox), share(afterPicture, afterBox)) > 0.5,
     };
   });
 
+  const pictureFile = (attachmentId: string) => paths.join(attachmentsDir, `${attachmentId}.png`);
+
   const removePictures = (attachmentIds: ReadonlyArray<string>) =>
     Effect.forEach(
       attachmentIds,
-      (attachmentId) => {
-        const file = resolveAttachmentPathById({ attachmentsDir, attachmentId });
-        return file === null
-          ? Effect.void
-          : removeAttachmentFiles(fileSystem, file).pipe(Effect.ignore({ log: true }));
-      },
+      (attachmentId) =>
+        removeAttachmentFiles(fileSystem, pictureFile(attachmentId)).pipe(
+          Effect.ignore({ log: true }),
+        ),
       { discard: true },
     );
 
@@ -245,14 +243,12 @@ export const makeVisualCheckFiles = Effect.gen(function* () {
         const { png, ...picture } = side;
         const attachmentId = createAttachmentId(ATTACHMENT_SEGMENT)!;
         written.push(attachmentId);
-        yield* fileSystem
-          .writeFile(paths.join(attachmentsDir, `${attachmentId}.png`), png)
-          .pipe(Effect.mapError(notSaved));
+        yield* fileSystem.writeFile(pictureFile(attachmentId), png).pipe(Effect.mapError(notSaved));
         return { ...picture, attachmentId };
       });
       return yield* Effect.gen(function* () {
         const mostlyDifferent: Array<string> = [];
-        const changes = yield* Effect.forEach(submission.changes, (change) =>
+        const [changes, refusals] = yield* Effect.partition(submission.changes, (change) =>
           Effect.gen(function* () {
             const prepared = yield* prepareChange(change, readableFolder);
             if (prepared.coversMost) mostlyDifferent.push(change.title);
@@ -267,10 +263,11 @@ export const makeVisualCheckFiles = Effect.gen(function* () {
             };
           }),
         );
-        const now = yield* Clock.currentTimeMillis;
+        if (refusals.length > 0) {
+          return yield* refuse(refusals.map(({ detail }) => detail).join("\n"), refusals[0]);
+        }
         const check: PullRequestVisualCheck = {
           headSha: submission.headSha,
-          checkedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
           compared: submission.compared,
           notOpened: submission.notOpened,
           changes,

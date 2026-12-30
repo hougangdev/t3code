@@ -314,7 +314,13 @@ function SidePicture({
         style={{ aspectRatio: `${width} / ${height}`, maxWidth: width * LARGEST_PICTURE_SCALE }}
       >
         {url._tag === "Success" ? (
-          <img src={url.url} alt={alt} className="absolute inset-0 size-full" />
+          <img
+            src={url.url}
+            alt={alt}
+            loading="lazy"
+            decoding="async"
+            className="absolute inset-0 size-full"
+          />
         ) : null}
         {box === null ? null : (
           <span

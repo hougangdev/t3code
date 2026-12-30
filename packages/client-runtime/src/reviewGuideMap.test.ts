@@ -77,10 +77,10 @@ const blastRadius: PullRequestReviewGuideBlastRadius = {
 };
 
 it("puts the maps before the stops and leaves them out of a guide written without them", () => {
-  expect(guideViews(olderGuide, "NotWritten")).toEqual([0, 1, 2]);
-  expect(guideViews({ ...olderGuide, fileReviews: [] }, "NotWritten")).toContain("overview");
+  expect(guideViews(olderGuide, false)).toEqual([0, 1, 2]);
+  expect(guideViews({ ...olderGuide, fileReviews: [] }, false)).toContain("overview");
   expect(
-    guideViews({ ...olderGuide, overview: "Adds retries.", blastRadius: null }, "NotWritten"),
+    guideViews({ ...olderGuide, overview: "Adds retries.", blastRadius: null }, false),
   ).toEqual(["overview", "blast-radius", 0, 1, 2]);
 });
 
@@ -96,7 +96,6 @@ describe("visualChangesState", () => {
   };
   const check = {
     headSha: "head",
-    checkedAt: "2026-12-30T00:00:00.000Z",
     compared: ["Members page"],
     notOpened: [],
     changes: [],
@@ -140,12 +139,12 @@ describe("visualChangesState", () => {
 
   it("opens only when there is something to look at", () => {
     const guide = { ...olderGuide, overview: "Adds a badge.", blastRadius: null };
-    expect(guideViews(guide, "Checked").slice(0, 3)).toEqual([
+    expect(guideViews(guide, true).slice(0, 3)).toEqual([
       "overview",
       "visual-changes",
       "blast-radius",
     ]);
-    expect(guideViews(guide, "NothingToSee")).not.toContain("visual-changes");
+    expect(guideViews(guide, false)).not.toContain("visual-changes");
   });
 });
 

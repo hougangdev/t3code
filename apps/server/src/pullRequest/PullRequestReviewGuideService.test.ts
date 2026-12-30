@@ -6,8 +6,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { PNG } from "pngjs";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -40,6 +42,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import * as PullRequestReviewGuideService from "./PullRequestReviewGuideService.ts";
+import * as PullRequestService from "./PullRequestService.ts";
 import type { VisualCheckSubmission } from "./pullRequestVisualCheckFiles.ts";
 
 const projectId = ProjectId.make("project-1");
@@ -180,7 +183,7 @@ const stack = (repositories: {
   ],
 });
 
-const makeService = (input: {
+const makeServices = (input: {
   readonly root: string;
   readonly remote: string;
   readonly workspace: string;
@@ -250,7 +253,7 @@ const makeService = (input: {
           }),
         ).pipe(Layer.provide(PullRequestReviewGuides.layer)),
       ),
-      Layer.provide(prHarness.layer),
+      Layer.provideMerge(prHarness.layer),
       Layer.provide(Layer.succeed(ProjectService.ProjectService, prHarness.projectService)),
       Layer.provide(ProviderRegistry.layerEmpty),
       Layer.provide(Layer.succeed(TextGeneration.TextGeneration, textGeneration)),
@@ -265,13 +268,17 @@ const makeService = (input: {
       ),
       Layer.provide(ServerConfig.layerTest(input.root, { prefix: "t3-review-guide-config-" })),
     );
-    const context = yield* Layer.build(
+    return yield* Layer.build(
       input.gitDriver === undefined
         ? baseLayer
         : baseLayer.pipe(Layer.provide(Layer.succeed(GitVcsDriver.GitVcsDriver, input.gitDriver))),
     );
-    return Context.get(context, PullRequestReviewGuideService.PullRequestReviewGuideService);
   });
+
+const makeService = (input: Parameters<typeof makeServices>[0]) =>
+  makeServices(input).pipe(
+    Effect.map(Context.get(PullRequestReviewGuideService.PullRequestReviewGuideService)),
+  );
 
 const layerBase = Layer.mergeAll(
   GitVcsDriver.layer.pipe(
@@ -796,11 +803,16 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
   const visualCheckHarness = Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const repositories = yield* makeRepositories;
-    const service = yield* makeService({
+    const services = yield* makeServices({
       ...repositories,
       stored: yield* Deferred.make<void>(),
       generate: ({ part }) => (part === "layers" ? finished : maps[part]),
     });
+    const service = Context.get(
+      services,
+      PullRequestReviewGuideService.PullRequestReviewGuideService,
+    );
+    const pullRequests = Context.get(services, PullRequestService.PullRequestService);
     const config = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pictures-" });
     const picture = (name: string, bytes: Uint8Array) =>
       fileSystem.writeFile(`${config}/${name}`, bytes).pipe(Effect.as(`${config}/${name}`));
@@ -818,7 +830,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         },
         readableFolder,
       );
-    return { fileSystem, repositories, service, picture, save };
+    return { fileSystem, repositories, service, pullRequests, picture, save };
   });
 
   it.effect("marks the difference, crops both pictures around it and keeps them on a rerun", () =>
@@ -890,6 +902,22 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
     }),
   );
 
+  it.effect("tells open pages about new pictures", () =>
+    Effect.gen(function* () {
+      const { pullRequests, save } = yield* visualCheckHarness;
+      yield* pullRequests.invalidate({}, { notifyReaders: true });
+      yield* save([
+        {
+          ...visualChange,
+          before: { note: "no total", text: "ada" },
+          after: { note: "a total", text: "ada\nTOTAL 1" },
+        },
+      ]);
+      const latest = yield* Stream.runHead(pullRequests.subscribeRefreshEvents);
+      assert.strictEqual(Option.getOrThrow(latest).scope?.reference?.number, reference.number);
+    }),
+  );
+
   it.effect("refuses pictures that prove nothing and keeps the last good set", () =>
     Effect.gen(function* () {
       const { fileSystem, repositories, service, picture, save } = yield* visualCheckHarness;
@@ -902,8 +930,12 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         "notes.png",
         new TextEncoder().encode("not a picture at all, sorry"),
       );
+      const interlaced = pictureOf(400);
+      interlaced[28] = 1;
+      const progressive = { note: "x", path: yield* picture("interlaced.png", interlaced) };
       const refusals = yield* Effect.forEach(
         [
+          save([{ ...visualChange, before, after: progressive }]),
           save([{ ...visualChange, before, after: before }]),
           save([
             {
@@ -919,7 +951,15 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         ],
         (attempt) => attempt.pipe(Effect.flip, Effect.map(String)),
       );
+      const several = yield* save([
+        { ...visualChange, title: "First", before, after: before },
+        { ...visualChange, title: "Second", before, after },
+        { ...visualChange, title: "Third", before: null, after: null },
+      ]).pipe(Effect.flip, Effect.map(String));
+      assert.match(several, /"First".*look the same[^]*"Third".*before, after or both/u);
+      assert.notInclude(several, "Second");
       for (const [index, words] of [
+        "interlaced",
         "look the same",
         "mark parts that look the same",
         "each with text",

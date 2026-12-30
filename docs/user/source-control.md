@@ -103,7 +103,7 @@ Nothing runs until you ask. Hide the tab in **Settings → Source control & issu
 
 #### Pictures of visual changes
 
-Lighthouse reads code and does not run your project, so **Visual changes** starts as a list of the places that should look different, marked **Not checked**. Choose the button on the page to ask an agent to open each place before and after the change. The agent works in a thread on the pull request, with that thread's permissions, and may need your project to run on that machine.
+Lighthouse reads code and does not run your project, so **Visual changes** starts as a list of the places that should look different, under **Not checked yet**. Choose the button on the page to ask an agent to open each place before and after the change. The agent works in a thread on the pull request, with that thread's permissions, and may need your project to run on that machine.
 
 Each change is then shown as a before and an after picture, cut to the part that differs, with a red box around the difference. Output from a command is shown as text with the changed lines marked. The button under a change opens the layer that caused it. The page also lists the places that looked the same and the places the agent could not open, with the reason.
 

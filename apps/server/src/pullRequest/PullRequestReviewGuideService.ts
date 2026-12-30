@@ -824,7 +824,7 @@ const make = Effect.gen(function* () {
   )(function* (input, submission, readableFolder) {
     const { key } = yield* keyFor(input);
     const { mostlyDifferent } = yield* visualChecks.save(key, submission, readableFolder);
-    yield* pullRequests.invalidate({ reference: input });
+    yield* pullRequests.invalidate({ reference: input }, { notifyReaders: true });
     return { ...(yield* get(input)), mostlyDifferent };
   });
 

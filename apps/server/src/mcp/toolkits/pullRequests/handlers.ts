@@ -724,7 +724,12 @@ const make = Effect.gen(function* () {
         repository: entry?.target.repository ?? input.repository ?? "",
       });
     }
-    return { target: entry.target, project, ownProject: entry.project };
+    return {
+      target: entry.target,
+      project,
+      ownProject: entry.project,
+      callerProject: entry.callerProject,
+    };
   });
 
   const guideFailure =
@@ -1400,10 +1405,7 @@ const make = Effect.gen(function* () {
           .get(guideReference(project, target))
           .pipe(Effect.mapError(guideFailure(target, ownProject)));
         return {
-          host: target.host,
-          repository: target.repository,
-          number: target.number,
-          url: target.url,
+          ...identityOf(target),
           guide,
           run: run === null ? null : withoutDraft(run),
           currentHeadSha,
@@ -1414,11 +1416,9 @@ const make = Effect.gen(function* () {
     save_pull_request_visual_changes: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const { caller, limits } = yield* loadCaller();
-        const { target, project, ownProject } = yield* locateGuide(input);
+        const { target, project, ownProject, callerProject } = yield* locateGuide(input);
         let readableFolder: string | null = null;
         if (limits.runtimeMode !== "full-access") {
-          const callerProject =
-            caller === undefined ? undefined : yield* projectOf(caller, PullRequestForgeError);
           const folder = caller?.worktreePath ?? callerProject?.workspaceRoot;
           if (folder === undefined) {
             return yield* new PullRequestGuideFailedError({
@@ -1432,10 +1432,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(guideFailure(target, ownProject)));
         const pictured = new Set(visualCheck?.changes.flatMap(({ placeIds }) => placeIds));
         return {
-          host: target.host,
-          repository: target.repository,
-          number: target.number,
-          url: target.url,
+          ...identityOf(target),
           stale: currentHeadSha !== null && input.headSha !== currentHeadSha,
           placesWithoutPicture: (guide?.visualChanges?.places ?? [])
             .filter(({ id }) => !pictured.has(id))

@@ -237,7 +237,6 @@ export type PullRequestVisualCheckSide = typeof PullRequestVisualCheckSide.Type;
 
 export const PullRequestVisualCheck = Schema.Struct({
   headSha: TrimmedNonEmptyString,
-  checkedAt: IsoDateTime,
   compared: Schema.Array(TrimmedNonEmptyString),
   notOpened: Schema.Array(TrimmedNonEmptyString),
   changes: Schema.Array(

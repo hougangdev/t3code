@@ -2,6 +2,8 @@ import type { PullRequestPictureBox } from "@t3tools/contracts/pullRequestReview
 import { PNG } from "pngjs";
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_HEADER_BYTES = 33;
+const PNG_INTERLACE_BYTE = 28;
 const MAX_PICTURE_PIXELS = 24_000_000;
 const SAME_COLOR_TOLERANCE = 16;
 const BOX_PADDING = 6;
@@ -53,15 +55,18 @@ export function compareText(before: ReadonlyArray<string>, after: ReadonlyArray<
 
 export function readPicture(bytes: Uint8Array): PNG {
   const file = Buffer.from(bytes);
-  if (file.length < 24 || !file.subarray(0, 8).equals(PNG_SIGNATURE)) {
+  if (file.length < PNG_HEADER_BYTES || !file.subarray(0, 8).equals(PNG_SIGNATURE)) {
     throw new Error("it is not a PNG");
   }
   const pixels = file.readUInt32BE(16) * file.readUInt32BE(20);
   if (pixels > MAX_PICTURE_PIXELS) {
     throw new Error(`it has more than ${MAX_PICTURE_PIXELS / 1_000_000} million pixels`);
   }
+  if (file[PNG_INTERLACE_BYTE] !== 0) throw new Error("it is an interlaced PNG");
   return PNG.sync.read(file);
 }
+
+const encoded = (picture: PNG) => PNG.sync.write(picture, { filterType: 1 });
 
 const pixelAt = (picture: PNG, x: number, y: number) => (y * picture.width + x) * 4;
 
@@ -82,21 +87,18 @@ function sameRow(before: PNG, beforeY: number, after: PNG, afterY: number) {
   return true;
 }
 
-export type PictureComparison =
-  | { readonly _tag: "Same" }
-  | { readonly _tag: "DifferentWidths" }
-  | {
-      readonly _tag: "Different";
-      readonly before: PullRequestPictureBox | null;
-      readonly after: PullRequestPictureBox | null;
-    };
-
-export function comparePictures(before: PNG, after: PNG): PictureComparison {
-  if (before.width !== after.width) return { _tag: "DifferentWidths" };
+export function comparePictures(
+  before: PNG,
+  after: PNG,
+): {
+  readonly before: PullRequestPictureBox | null;
+  readonly after: PullRequestPictureBox | null;
+} | null {
+  if (before.width !== after.width) return { before: null, after: null };
   const band = changedBand(before.height, after.height, (beforeY, afterY) =>
     sameRow(before, beforeY, after, afterY),
   );
-  if (band === null) return { _tag: "Same" };
+  if (band === null) return null;
   let left = 0;
   let right = before.width;
   if (band.beforeEnd === band.afterEnd) {
@@ -115,7 +117,7 @@ export function comparePictures(before: PNG, after: PNG): PictureComparison {
     end === band.start
       ? null
       : { x: left, y: band.start, width: right - left, height: end - band.start };
-  return { _tag: "Different", before: boxTo(band.beforeEnd), after: boxTo(band.afterEnd) };
+  return { before: boxTo(band.beforeEnd), after: boxTo(band.afterEnd) };
 }
 
 function clampBox(box: PullRequestPictureBox, picture: PNG): PullRequestPictureBox {
@@ -142,7 +144,7 @@ export function showsSameThing(
   const [beforeCrop, afterCrop] = [before, after].map(({ picture, box }) =>
     cropped(picture, clampBox(box, picture)),
   ) as [PNG, PNG];
-  return comparePictures(beforeCrop, afterCrop)._tag === "Same";
+  return comparePictures(beforeCrop, afterCrop) === null;
 }
 
 const span = (start: number, length: number, wanted: number, limit: number) => {
@@ -154,11 +156,11 @@ const span = (start: number, length: number, wanted: number, limit: number) => {
 export function cropAround(
   picture: PNG,
   marked: PullRequestPictureBox | null,
-  anchor: PullRequestPictureBox | null = marked,
+  anchor: PullRequestPictureBox | null,
 ) {
   if (anchor === null) {
     return {
-      png: PNG.sync.write(picture),
+      png: encoded(picture),
       width: picture.width,
       height: picture.height,
       box: null,
@@ -188,7 +190,7 @@ export function cropAround(
   const left = box === null ? 0 : Math.max(0, box.x - across.from - BOX_PADDING);
   const top = box === null ? 0 : Math.max(0, box.y - down.from - BOX_PADDING);
   return {
-    png: PNG.sync.write(crop),
+    png: encoded(crop),
     width: crop.width,
     height: crop.height,
     box: box && {

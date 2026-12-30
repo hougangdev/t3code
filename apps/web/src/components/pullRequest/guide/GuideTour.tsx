@@ -105,7 +105,10 @@ export function GuideTour({
   const filesViewed = usePullRequestFilesViewed({ environmentId, reference, enabled: viewedFiles });
 
   const stopCount = guide.stops.length;
-  const views = guideViews(guide, visualChanges._tag);
+  const views = guideViews(
+    guide,
+    visualChanges._tag === "Checked" || visualChanges._tag === "NotChecked",
+  );
   const view = tour.view !== null && views.includes(tour.view) ? tour.view : (views[0] ?? 0);
   const stop = typeof view === "number" ? (guide.stops[view] ?? null) : null;
   const stopIndexFor = (card: GuideMapCard) => firstStopShowing(guide.stops, card.paths);

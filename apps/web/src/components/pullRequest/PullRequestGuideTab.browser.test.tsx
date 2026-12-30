@@ -755,7 +755,6 @@ it("shows a change before and after, opens its layer and comes back from there",
       },
       {
         headSha: "older",
-        checkedAt: "2026-12-30T00:00:00.000Z",
         compared: ["Members page", "Home page"],
         notOpened: ["Invoice email: needs a mail server"],
         changes: [
@@ -799,7 +798,6 @@ it("marks the changed part of a picture and says when a place is new", async () 
       { reason: "", places: [membersPlace] },
       {
         headSha: "head",
-        checkedAt: "2026-12-30T00:00:00.000Z",
         compared: ["Members page"],
         notOpened: [],
         changes: [

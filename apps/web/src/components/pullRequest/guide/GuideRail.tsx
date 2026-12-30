@@ -77,18 +77,9 @@ export function GuideRail({
   stops.forEach((stop, index) => {
     for (const path of stopFilePaths(stop)) if (!firstStop.has(path)) firstStop.set(path, index);
   });
-  const viewsBeforeStops = guideViews(guide, visualChanges._tag).filter(
+  const viewsBeforeStops = guideViews(guide, visualChanges._tag !== "NotWritten").filter(
     (entry) => typeof entry !== "number",
   );
-  const rows =
-    visualChanges._tag === "NothingToSee"
-      ? viewsBeforeStops.toSpliced(
-          viewsBeforeStops.includes("overview") ? 1 : 0,
-          0,
-          "visual-changes",
-        )
-      : viewsBeforeStops;
-
   return (
     <nav aria-label={gt`Review tour`} className="flex min-h-0 flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
@@ -120,9 +111,9 @@ export function GuideRail({
         />
       ) : (
         <>
-          {rows.length > 0 ? (
+          {viewsBeforeStops.length > 0 ? (
             <ul className="flex flex-col gap-0.5 border-b border-border/60 pb-3">
-              {rows.map((entry) => {
+              {viewsBeforeStops.map((entry) => {
                 if (entry === "visual-changes" && visualChanges._tag === "NothingToSee") {
                   return (
                     <li key={entry}>

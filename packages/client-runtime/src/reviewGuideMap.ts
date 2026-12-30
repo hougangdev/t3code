@@ -52,15 +52,13 @@ export function visualChangesState(
 
 export function guideViews(
   guide: PullRequestReviewGuide,
-  visualChanges: VisualChangesState["_tag"],
+  showVisualChanges: boolean,
 ): ReadonlyArray<GuideView> {
   return [
     ...(guide.overview === undefined && guide.fileReviews === undefined
       ? []
       : (["overview"] as const)),
-    ...(visualChanges === "NotChecked" || visualChanges === "Checked"
-      ? (["visual-changes"] as const)
-      : []),
+    ...(showVisualChanges ? (["visual-changes"] as const) : []),
     ...(guide.blastRadius === undefined ? [] : (["blast-radius"] as const)),
     ...(guide.architecture === undefined ? [] : (["architecture"] as const)),
     ...guide.stops.keys(),
