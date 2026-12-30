@@ -14,12 +14,14 @@ import type { ReviewGuideGenerationResult } from "@t3tools/provider-core/server/
 import { classifyChangedFile } from "@t3tools/shared/changedFileKind";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 
-const MAX_EXCERPT_LINES = 60;
+const MAX_EXCERPT_LINES = 90;
 const MAX_CITATION_LINES = 12;
 const MAX_CITATION_LINE_LENGTH = 400;
 const MAX_REVIEW_LINES = 3;
 const LARGE_FILE_ADDED_LINES = 150;
 const MANY_CALLERS = 5;
+const PACKAGE_FILE =
+  /(?:^|\/)(?:package\.json|pnpm-workspace\.yaml|Cargo\.toml|go\.mod|pyproject\.toml|requirements[^/]*\.txt|Pipfile|Gemfile|composer\.json|pom\.xml|build\.gradle(?:\.kts)?|libs\.versions\.toml|Package\.swift|Podfile|mix\.exs|pubspec\.yaml|[^/]+\.(?:csproj|fsproj|gemspec|podspec))$/iu;
 const LARGE_CHANGE_CODE_FILES = 10;
 const LARGE_CHANGE_CODE_LINES = 500;
 const MANY_UNPLACED_FILES = 5;
@@ -194,20 +196,61 @@ function linksBetween<Link extends { readonly from: string; readonly to: string 
   return links.filter((link) => link.from !== link.to && ids.has(link.from) && ids.has(link.to));
 }
 
+function linkStatus(
+  link: PullRequestReviewGuideArchitecture["links"][number],
+  components: PullRequestReviewGuideArchitecture["components"],
+) {
+  const ends = components.filter(({ id }) => id === link.from || id === link.to);
+  const isAdded = ends.some(({ status }) => status === "added");
+  const isRemoved = ends.some(({ status }) => status === "removed");
+  if (isAdded === isRemoved) return link.status;
+  return isAdded ? ("added" as const) : ("removed" as const);
+}
+
+type PathCheck = (path: string) => boolean;
+
+export function repositoryPathCheck(
+  headFiles: ReadonlyArray<string>,
+  change: ReviewGuideChange,
+): PathCheck {
+  const known = new Set<string>();
+  for (const file of [...headFiles, ...change.files]) {
+    known.add(file);
+    for (let end = file.lastIndexOf("/"); end > 0; end = file.lastIndexOf("/", end - 1)) {
+      const folder = file.slice(0, end);
+      if (known.has(folder)) break;
+      known.add(folder);
+    }
+  }
+  return (path) => known.has(path.replace(/\/+$/u, ""));
+}
+
 function normalizeArchitecture(
   architecture: PullRequestReviewGuideArchitecture,
+  isInRepository: PathCheck,
+  inChange: PathCheck,
 ): PullRequestReviewGuideArchitecture | null {
   const systems = uniqueById(architecture.systems);
   const systemIds = new Set(systems.map((system) => system.id));
   const components = uniqueById(architecture.components)
     .filter((component) => systemIds.has(component.systemId))
-    .map((component) => ({ ...component, paths: component.paths.filter(nonEmpty) }));
+    .map((component) => ({
+      ...component,
+      paths: component.paths.filter(isInRepository),
+      status:
+        component.status === "unchanged" && component.paths.some(inChange)
+          ? ("changed" as const)
+          : component.status,
+    }));
   if (components.length === 0) return null;
   const systemIdsWithComponents = new Set(components.map((component) => component.systemId));
   return {
     systems: systems.filter((system) => systemIdsWithComponents.has(system.id)),
     components,
-    links: linksBetween(architecture.links, components),
+    links: linksBetween(architecture.links, components).map((link) => ({
+      ...link,
+      status: linkStatus(link, components),
+    })),
   };
 }
 
@@ -249,10 +292,16 @@ function readCitation(
 function normalizeBlastRadius(
   blastRadius: GeneratedBlastRadius,
   citedFiles: CitedFiles,
+  isInRepository: PathCheck,
+  inChange: PathCheck,
 ): PullRequestReviewGuideBlastRadius | null {
   const nodes = uniqueById(blastRadius.nodes).map((node) => ({
     ...node,
-    path: node.path !== null && nonEmpty(node.path) ? node.path : null,
+    path: node.path !== null && isInRepository(node.path) ? node.path : null,
+    role:
+      node.role === "dependent" && node.path !== null && inChange(node.path)
+        ? ("changed" as const)
+        : node.role,
   }));
   if (nodes.length === 0) return null;
   return {
@@ -264,25 +313,12 @@ function normalizeBlastRadius(
   };
 }
 
+const isTestOrMock = (path: string) => {
+  const kind = classifyChangedFile(path);
+  return kind === "tests" || kind === "mocks";
+};
+
 type GeneratedFileReview = NonNullable<ReviewGuideGenerationResult["fileReviews"]>[number];
-
-const TEST_AFFIX = /^test_|[._-](?:test|spec|e2e)$|(?:Tests?|Spec)$/u;
-
-function nameWithoutExtension(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/u, "");
-}
-
-function namesWithChangedTests(change: ReviewGuideChange): ReadonlySet<string> {
-  const names = change.files.flatMap((path) => {
-    const name = nameWithoutExtension(path);
-    const isWrittenTest =
-      classifyChangedFile(path) === "tests" &&
-      (change.hunks.get(path)?.new.length ?? 0) > 0 &&
-      TEST_AFFIX.test(name);
-    return isWrittenTest ? [name.replace(TEST_AFFIX, "")] : [];
-  });
-  return new Set(names.filter((name) => name !== "index"));
-}
 
 function lineCount(ranges: ReadonlyArray<LineRange> = []): number {
   return ranges.reduce((total, { start, end }) => total + end - start + 1, 0);
@@ -291,30 +327,36 @@ function lineCount(ranges: ReadonlyArray<LineRange> = []): number {
 function normalizeFileReviews(
   reviews: ReadonlyArray<GeneratedFileReview>,
   change: ReviewGuideChange,
+  isInRepository: PathCheck,
 ): Array<PullRequestReviewGuideFileReview> {
   const reviewOf = new Map(reviews.map((review) => [review.path, review]));
-  const testedNames = namesWithChangedTests(change);
-  return change.files.flatMap((path) => {
+  const addedLines = (path: string) => lineCount(change.hunks.get(path)?.new);
+  const largestFirst = change.files.toSorted((a, b) => addedLines(b) - addedLines(a));
+  return largestFirst.flatMap((path) => {
     const fileKind = classifyChangedFile(path);
     if (fileKind !== "code" && fileKind !== "docs") return [];
     const review = reviewOf.get(path);
     const hunks = change.hunks.get(path);
-    const hasNoTest = fileKind === "code" && !testedNames.has(nameWithoutExtension(path));
     const onlyAddsLines = hunks !== undefined && hunks.old.length === 0;
     const signals = new Map(
       review?.signals
         .filter(
           ({ kind }) =>
             kind !== "large" &&
-            (kind !== "untested" || hasNoTest) &&
+            (kind !== "dependency" || PACKAGE_FILE.test(path)) &&
             (kind !== "public-api" || !onlyAddsLines),
         )
         .map((signal) => [signal.kind, signal]),
     );
-    if (review !== undefined && review.callers >= MANY_CALLERS) {
-      signals.set("shared", { kind: "shared", note: String(review.callers) });
+    const callers = new Set(
+      review?.callers.filter(
+        (caller) => caller !== path && isInRepository(caller) && !isTestOrMock(caller),
+      ),
+    ).size;
+    if (callers >= MANY_CALLERS) {
+      signals.set("shared", { kind: "shared", note: `${callers}+` });
     }
-    if (fileKind === "code" && lineCount(hunks?.new) > LARGE_FILE_ADDED_LINES) {
+    if (fileKind === "code" && addedLines(path) > LARGE_FILE_ADDED_LINES) {
       signals.set("large", { kind: "large", note: "" });
     }
     if (signals.size === 0) return [];
@@ -450,7 +492,7 @@ function filesPlacedByStops(
   );
   return (file) =>
     isFolder(file.path)
-      ? (filesIn.get(file.path) ?? []).map((path) => ({ ...file, path }))
+      ? (filesIn.get(file.path) ?? []).map((path) => ({ path }))
       : changed.has(file.path)
         ? [file]
         : [];
@@ -460,6 +502,7 @@ export function normalizeReviewGuide(
   guide: ReviewGuideGenerationResult,
   change: ReviewGuideChange,
   citedFiles: CitedFiles = new Map(),
+  isInRepository: PathCheck = nonEmpty,
 ): NormalizedReviewGuide {
   const changed = new Set(change.files);
   const inChange = (path: string) => changed.has(path);
@@ -536,13 +579,19 @@ export function normalizeReviewGuide(
     ...(overview?.trim() ? { overview } : {}),
     ...(architecture === undefined
       ? {}
-      : { architecture: architecture && normalizeArchitecture(architecture) }),
+      : {
+          architecture:
+            architecture && normalizeArchitecture(architecture, isInRepository, inChange),
+        }),
     ...(blastRadius === undefined
       ? {}
-      : { blastRadius: blastRadius && normalizeBlastRadius(blastRadius, citedFiles) }),
+      : {
+          blastRadius:
+            blastRadius && normalizeBlastRadius(blastRadius, citedFiles, isInRepository, inChange),
+        }),
     ...(fileReviews === undefined
       ? {}
-      : { fileReviews: normalizeFileReviews(fileReviews, change) }),
+      : { fileReviews: normalizeFileReviews(fileReviews, change, isInRepository) }),
   };
   const incomplete = findIncomplete(guide, normalized, change, unplaced.length);
   return incomplete === null ? normalized : { ...normalized, incomplete };

@@ -6,6 +6,7 @@ import {
   moreCompleteAnswer,
   normalizeReviewGuide,
   parseReviewGuideChange,
+  repositoryPathCheck,
   unfinishedIn,
 } from "./pullRequestReviewGuideNormalize.ts";
 
@@ -201,9 +202,9 @@ describe("normalizeReviewGuide", () => {
       kind: "Service",
       summary: "",
       status: "changed" as const,
-      paths: ["src/a.ts", ""],
+      paths: ["src/a.ts", "src/", "src/invented.ts", ""],
     };
-    const node = { kind: "", summary: "", path: null, role: "changed" as const };
+    const node = { kind: "", summary: "", path: "src/a.ts", role: "changed" as const };
     const result = normalizeReviewGuide(
       guide({
         architecture: {
@@ -221,7 +222,8 @@ describe("normalizeReviewGuide", () => {
         blastRadius: {
           nodes: [
             { ...node, id: "a", name: "a" },
-            { ...node, id: "b", name: "b", role: "dependent" },
+            { ...node, id: "b", name: "b", role: "dependent", path: "src/invented.ts" },
+            { ...node, id: "c", name: "c", role: "dependent", path: "docs/readme.md" },
           ],
           links: [
             { from: "b", to: "a", label: "calls", citation: { path: "b.ts", start: 2, end: 3 } },
@@ -238,12 +240,18 @@ describe("normalizeReviewGuide", () => {
       }),
       change,
       new Map([["b.ts", ["one", "two", "three", "four"]]]),
+      repositoryPathCheck(["src/a.ts"], change),
     );
     expect(result.architecture).toEqual({
       systems: [{ id: "server", name: "Server" }],
-      components: [{ ...component, id: "guide", name: "Guide", paths: ["src/a.ts"] }],
+      components: [{ ...component, id: "guide", name: "Guide", paths: ["src/a.ts", "src/"] }],
       links: [],
     });
+    expect(result.blastRadius?.nodes.map(({ role, path }) => [role, path])).toEqual([
+      ["changed", "src/a.ts"],
+      ["dependent", null],
+      ["changed", "docs/readme.md"],
+    ]);
     expect(result.blastRadius?.links).toEqual([
       {
         from: "b",
@@ -256,12 +264,52 @@ describe("normalizeReviewGuide", () => {
     ]);
   });
 
-  it("keeps signals the diff supports and adds many callers and the size of a large change", () => {
+  it("corrects architecture statuses that contradict the change", () => {
+    const component = {
+      systemId: "server",
+      kind: "Service",
+      summary: "",
+      status: "unchanged" as const,
+      paths: ["src/other.ts"],
+    };
+    const { architecture } = normalizeReviewGuide(
+      guide({
+        architecture: {
+          systems: [{ id: "server", name: "Server" }],
+          components: [
+            { ...component, id: "touched", name: "Touched", paths: ["src/a.ts"] },
+            { ...component, id: "other", name: "Other" },
+            { ...component, id: "new", name: "New", status: "added" },
+            { ...component, id: "old", name: "Old", status: "removed" },
+          ],
+          links: [
+            { from: "touched", to: "new", label: "calls", status: "unchanged" },
+            { from: "touched", to: "old", label: "called", status: "changed" },
+            { from: "touched", to: "other", label: "reads", status: "unchanged" },
+          ],
+        },
+      }),
+      change,
+    );
+    expect(architecture?.components.map(({ id, status }) => [id, status])).toEqual([
+      ["touched", "changed"],
+      ["other", "unchanged"],
+      ["new", "added"],
+      ["old", "removed"],
+    ]);
+    expect(architecture?.links.map(({ to, status }) => [to, status])).toEqual([
+      ["new", "added"],
+      ["old", "removed"],
+      ["other", "unchanged"],
+    ]);
+  });
+
+  it("keeps signals the diff supports, counts real callers and puts the largest changes first", () => {
     const fileReview = (
       path: string,
-      kinds: ReadonlyArray<"auth" | "untested" | "public-api">,
+      kinds: ReadonlyArray<"auth" | "untested" | "public-api" | "dependency">,
       lines: ReadonlyArray<number> = [],
-      callers = 0,
+      callers: ReadonlyArray<string> = [],
     ) => ({
       path,
       callers,
@@ -283,40 +331,47 @@ describe("normalizeReviewGuide", () => {
       "src/session.ts",
       "src/worker.ts",
       "src/plain.ts",
-      "src/user.service.ts",
-      "src/user.controller.test.ts",
-      "src/gone.ts",
-      "src/gone.test.ts",
+      "package.json",
       "pnpm-lock.yaml",
     ];
+    const callers = ["src/one.ts", "src/two.ts", "src/three.ts", "src/four.ts", "src/five.ts"];
+    const reviewedChange = parseReviewGuideChange(
+      `${paths.join("\0")}\0`,
+      [
+        ...filePatch("src/sign.ts", 12),
+        ...filePatch("src/sign.test.ts", 5),
+        ...filePatch("src/session.ts", 150),
+        ...filePatch("src/worker.ts", 151),
+        ...filePatch("src/plain.ts", 3),
+        ...filePatch("package.json", 1),
+        "",
+      ].join("\n"),
+    );
     const reviewed = normalizeReviewGuide(
       guide({
         fileReviews: [
-          fileReview("src/sign.ts", ["auth", "untested"], [4, 4, 90], 5),
-          fileReview("src/session.ts", ["untested", "untested"], [], 4),
-          fileReview("src/user.service.ts", ["untested"]),
-          fileReview("src/gone.ts", ["untested"]),
+          fileReview("src/sign.ts", ["auth", "untested", "dependency"], [4, 4, 90], callers),
+          fileReview(
+            "src/session.ts",
+            ["untested", "untested"],
+            [],
+            [
+              ...callers.slice(1),
+              "src/two.ts",
+              "src/session.ts",
+              "src/one.test.ts",
+              "src/missing.ts",
+            ],
+          ),
+          fileReview("package.json", ["dependency"]),
           fileReview("src/sign.test.ts", ["auth"]),
           fileReview("pnpm-lock.yaml", ["public-api"]),
           fileReview("src/elsewhere.ts", ["auth"]),
         ],
       }),
-      parseReviewGuideChange(
-        `${paths.join("\0")}\0`,
-        [
-          ...filePatch("src/sign.ts", 12),
-          ...filePatch("src/sign.test.ts", 5),
-          ...filePatch("src/user.controller.test.ts", 5),
-          "diff --git a/src/gone.test.ts b/src/gone.test.ts",
-          "--- a/src/gone.test.ts",
-          "+++ /dev/null",
-          "@@ -1,9 +0,0 @@",
-          ...filePatch("src/session.ts", 150),
-          ...filePatch("src/worker.ts", 151),
-          ...filePatch("src/plain.ts", 3),
-          "",
-        ].join("\n"),
-      ),
+      reviewedChange,
+      new Map(),
+      repositoryPathCheck([...callers, "src/one.test.ts"], reviewedChange),
     ).fileReviews;
 
     expect(
@@ -327,11 +382,15 @@ describe("normalizeReviewGuide", () => {
         question,
       })),
     ).toEqual([
-      { path: "src/sign.ts", signals: ["auth", "shared"], lines: [4], question: undefined },
-      { path: "src/session.ts", signals: ["untested"], lines: [], question: undefined },
       { path: "src/worker.ts", signals: ["large"], lines: [], question: undefined },
-      { path: "src/user.service.ts", signals: ["untested"], lines: [], question: undefined },
-      { path: "src/gone.ts", signals: ["untested"], lines: [], question: undefined },
+      { path: "src/session.ts", signals: ["untested"], lines: [], question: undefined },
+      {
+        path: "src/sign.ts",
+        signals: ["auth", "untested", "shared"],
+        lines: [4],
+        question: undefined,
+      },
+      { path: "package.json", signals: ["dependency"], lines: [], question: undefined },
     ]);
   });
 });
@@ -368,7 +427,7 @@ describe("an incomplete review guide", () => {
         purpose: "Holds the jobs.",
         change: "Adds the queue.",
         signals: [{ kind: "public-api", note: "new queue" }],
-        callers: 0,
+        callers: [],
         lines: [],
       },
     ],
@@ -494,7 +553,7 @@ describe("an incomplete review guide", () => {
       change,
     );
     expect(stops.map(({ files }) => files)).toEqual([
-      [{ path: "src/a.ts", note: "renamed import" }],
+      [{ path: "src/a.ts" }],
       [{ path: "src/ui/c.ts" }, { path: "src/ui/d.ts" }, { path: "src/b.ts" }],
     ]);
     expect(incomplete).toBeUndefined();
@@ -531,15 +590,15 @@ it("does not call a deleted file large, or a file that only gains lines a change
         purpose: "Sends requests.",
         change: "Changes the send options.",
         signals: [{ kind: "public-api", note: "send options" }],
-        callers: 0,
+        callers: [],
         lines: [],
       })),
     },
     change,
   );
   expect(fileReviews?.map(({ path, signals }) => [path, signals.map(({ kind }) => kind)])).toEqual([
-    ["src/deleted.ts", ["public-api"]],
     ["src/new.ts", ["large"]],
     ["src/changed.ts", ["public-api"]],
+    ["src/deleted.ts", ["public-api"]],
   ]);
 });

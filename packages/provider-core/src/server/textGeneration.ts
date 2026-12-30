@@ -118,7 +118,7 @@ export interface ReviewGuideGenerationResult extends Omit<
   "headSha" | "generatedAt" | "modelSelection" | "blastRadius" | "fileReviews" | "incomplete"
 > {
   readonly fileReviews?: ReadonlyArray<
-    PullRequestReviewGuideFileReview & { readonly callers: number }
+    PullRequestReviewGuideFileReview & { readonly callers: ReadonlyArray<string> }
   >;
   readonly blastRadius?: {
     readonly nodes: PullRequestReviewGuideBlastRadius["nodes"];

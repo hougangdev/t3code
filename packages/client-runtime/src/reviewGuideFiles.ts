@@ -5,6 +5,7 @@ import type {
 import { classifyChangedFile } from "@t3tools/shared/changedFileKind";
 
 export const SIGNAL_POINTS = {
+  logic: 3,
   auth: 3,
   schema: 3,
   maintainer: 3,
@@ -14,7 +15,7 @@ export const SIGNAL_POINTS = {
   shared: 2,
   untested: 2,
   dependency: 1,
-  large: 1,
+  large: 2,
 } as const satisfies Record<PullRequestReviewGuideSignalKind, number>;
 
 const CLOSE_SCORE = 6;
@@ -50,6 +51,8 @@ export function rankedFileGroups(
   reviews: ReadonlyArray<PullRequestReviewGuideFileReview> | undefined,
 ): ReadonlyArray<RankedFileGroup> {
   const reviewOf = new Map(reviews?.map((review) => [review.path, review]));
+  const reviewOrder = new Map(reviews?.map(({ path }, index) => [path, index]));
+  const orderOf = (path: string) => reviewOrder.get(path) ?? reviewOrder.size;
   const groups = new Map<RankedFileGroupKind, RankedFile[]>(GROUP_ORDER.map((kind) => [kind, []]));
   for (const path of paths) {
     if (reviews === undefined) {
@@ -71,7 +74,9 @@ export function rankedFileGroups(
     const files = groups.get(kind)!;
     files.sort(
       (left, right) =>
-        (right.score ?? 0) - (left.score ?? 0) || left.path.localeCompare(right.path),
+        (right.score ?? 0) - (left.score ?? 0) ||
+        orderOf(left.path) - orderOf(right.path) ||
+        left.path.localeCompare(right.path),
     );
     return files.length === 0 ? [] : [{ kind, files }];
   });

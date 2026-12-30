@@ -53,6 +53,7 @@ import {
   moreCompleteAnswer,
   normalizeReviewGuide,
   parseReviewGuideChange,
+  repositoryPathCheck,
   unfinishedIn,
 } from "./pullRequestReviewGuideNormalize.ts";
 
@@ -468,6 +469,17 @@ const make = Effect.gen(function* () {
     return parseReviewGuideChange(nameOnly, patch);
   });
 
+  const listHeadFiles = (cwd: string) =>
+    git
+      .execute({
+        operation: "PullRequestReviewGuideService.listHeadFiles",
+        cwd,
+        args: ["ls-tree", "-r", "-z", "--name-only", "HEAD"],
+        timeoutMs: 60_000,
+        maxOutputBytes: 64 * 1024 * 1024,
+      })
+      .pipe(Effect.map(({ stdout }) => stdout.split("\0").filter((path) => path !== "")));
+
   const readCitedFiles = Effect.fn("PullRequestReviewGuideService.readCitedFiles")(function* (
     cwd: string,
     paths: ReadonlyArray<string>,
@@ -573,8 +585,16 @@ const make = Effect.gen(function* () {
             { concurrency: "unbounded" },
           );
           const generated: ReviewGuideGenerationResult = Object.assign({ stops: [] }, ...answers);
-          const citedFiles = yield* readCitedFiles(checkout.path, citedPaths(generated));
-          return normalizeReviewGuide(generated, change, citedFiles);
+          const [citedFiles, headFiles] = yield* Effect.all(
+            [readCitedFiles(checkout.path, citedPaths(generated)), listHeadFiles(checkout.path)],
+            { concurrency: "unbounded" },
+          );
+          return normalizeReviewGuide(
+            generated,
+            change,
+            citedFiles,
+            repositoryPathCheck(headFiles, change),
+          );
         }),
       ),
       Effect.scoped,

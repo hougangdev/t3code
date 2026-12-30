@@ -11,6 +11,7 @@ import { Button } from "../../ui/button";
 import { GuideProse } from "./GuideProse";
 
 const SIGNAL_LABELS = {
+  logic: msg("Easy to get wrong"),
   auth: msg("Sign-in or security"),
   schema: msg("Data format"),
   maintainer: msg("Your instructions"),
