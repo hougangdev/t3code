@@ -304,6 +304,39 @@ describe("normalizeReviewGuide", () => {
     ]);
   });
 
+  it.each(["src/a.ts", "src/"])("leaves a part unchanged when another part at %s changed", (at) => {
+    const component = { systemId: "app", kind: "Class", summary: "", paths: ["src/a.ts"] };
+    const node = { kind: "class", summary: "", path: "src/a.ts" };
+    const { architecture, blastRadius } = normalizeReviewGuide(
+      guide({
+        architecture: {
+          systems: [{ id: "app", name: "App" }],
+          components: [
+            { ...component, id: "task", name: "Task", status: "unchanged" },
+            { ...component, id: "column", name: "Column", status: "added", paths: [at] },
+          ],
+          links: [{ from: "column", to: "task", label: "reads", status: "added" }],
+        },
+        blastRadius: {
+          nodes: [
+            { ...node, id: "task", name: "Task", role: "dependent" },
+            { ...node, id: "column", name: "Column", role: "added" },
+          ],
+          links: [],
+        },
+      }),
+      change,
+    );
+    expect(architecture?.components.map(({ id, status }) => [id, status])).toEqual([
+      ["task", "unchanged"],
+      ["column", "added"],
+    ]);
+    expect(blastRadius?.nodes.map(({ id, role }) => [id, role])).toEqual([
+      ["task", "dependent"],
+      ["column", "added"],
+    ]);
+  });
+
   it("keeps signals the diff supports, counts real callers and puts the largest changes first", () => {
     const fileReview = (
       path: string,

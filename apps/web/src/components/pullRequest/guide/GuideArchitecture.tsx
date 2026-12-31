@@ -142,7 +142,7 @@ export function GuideArchitecture({
       }
       renderCard={(card) => {
         const Icon = kindIcon(card.kind);
-        const score = view === "changes" ? actions.scoreFor(card) : 0;
+        const score = actions.scoreFor(card);
         return (
           <span className="flex min-w-0 flex-1 flex-col gap-1.5 p-3.5">
             <span className="flex items-center gap-2">

@@ -206,7 +206,8 @@ export function GuideTour({
     />
   );
   const mapActions = {
-    scoreFor: (card: GuideMapCard) => highestFileScore(card.paths, guide.fileReviews),
+    scoreFor: (card: GuideMapCard) =>
+      card.status === "unchanged" ? 0 : highestFileScore(card.paths, guide.fileReviews),
     stopIndexFor,
     onOpenStop: goTo,
     onAsk: onAskAboutCard,

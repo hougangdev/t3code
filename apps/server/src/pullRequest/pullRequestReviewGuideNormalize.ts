@@ -225,6 +225,14 @@ export function repositoryPathCheck(
   return (path) => known.has(path.replace(/\/+$/u, ""));
 }
 
+function changedPathsOutside(changedPaths: ReadonlyArray<string>, inChange: PathCheck): PathCheck {
+  return (path) =>
+    inChange(path) &&
+    !changedPaths.some(
+      (changed) => changed === path || (changed.endsWith("/") && path.startsWith(changed)),
+    );
+}
+
 function normalizeArchitecture(
   architecture: PullRequestReviewGuideArchitecture,
   isInRepository: PathCheck,
@@ -232,16 +240,21 @@ function normalizeArchitecture(
 ): PullRequestReviewGuideArchitecture | null {
   const systems = uniqueById(architecture.systems);
   const systemIds = new Set(systems.map((system) => system.id));
-  const components = uniqueById(architecture.components)
-    .filter((component) => systemIds.has(component.systemId))
-    .map((component) => ({
-      ...component,
-      paths: component.paths.filter(isInRepository),
-      status:
-        component.status === "unchanged" && component.paths.some(inChange)
-          ? ("changed" as const)
-          : component.status,
-    }));
+  const inSystems = uniqueById(architecture.components).filter((component) =>
+    systemIds.has(component.systemId),
+  );
+  const changeUnaccountedFor = changedPathsOutside(
+    inSystems.flatMap(({ status, paths }) => (status === "unchanged" ? [] : paths)),
+    inChange,
+  );
+  const components = inSystems.map((component) => ({
+    ...component,
+    paths: component.paths.filter(isInRepository),
+    status:
+      component.status === "unchanged" && component.paths.some(changeUnaccountedFor)
+        ? ("changed" as const)
+        : component.status,
+  }));
   if (components.length === 0) return null;
   const systemIdsWithComponents = new Set(components.map((component) => component.systemId));
   return {
@@ -295,11 +308,18 @@ function normalizeBlastRadius(
   isInRepository: PathCheck,
   inChange: PathCheck,
 ): PullRequestReviewGuideBlastRadius | null {
-  const nodes = uniqueById(blastRadius.nodes).map((node) => ({
+  const named = uniqueById(blastRadius.nodes);
+  const changeUnaccountedFor = changedPathsOutside(
+    named.flatMap(({ role, path }) =>
+      path !== null && ["added", "changed", "removed"].includes(role) ? [path] : [],
+    ),
+    inChange,
+  );
+  const nodes = named.map((node) => ({
     ...node,
     path: node.path !== null && isInRepository(node.path) ? node.path : null,
     role:
-      node.role === "dependent" && node.path !== null && inChange(node.path)
+      node.role === "dependent" && node.path !== null && changeUnaccountedFor(node.path)
         ? ("changed" as const)
         : node.role,
   }));
