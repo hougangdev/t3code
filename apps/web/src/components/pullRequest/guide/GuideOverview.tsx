@@ -2,6 +2,7 @@ import type {
   PullRequestReviewGuide,
   PullRequestReviewGuideStop,
 } from "@t3tools/contracts/pullRequestReviewGuide";
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { rankedFileGroups, scoreImportance } from "@t3tools/client-runtime/review-guide-files";
 import { firstStopShowing, type GuideView } from "@t3tools/client-runtime/review-guide-map";
 import { reviewedPaths } from "@t3tools/client-runtime/review-guide-tour";
@@ -57,6 +58,13 @@ export function GuideOverview({
     kind === "close" || kind === "read" ? files : [],
   );
   const viewed = readFirst.filter(({ path }) => isFileViewed(path)).length;
+  const readFirstBar = Map.groupBy(
+    readFirst.toSorted(
+      (left, right) => Number(isFileViewed(right.path)) - Number(isFileViewed(left.path)),
+    ),
+    ({ path, score }) =>
+      isFileViewed(path) ? "bg-success" : IMPORTANCE_STYLES[scoreImportance(score ?? 0)].barColor,
+  );
   const questions = stops.flatMap((stop, index) =>
     stop.questions.map((question) => ({ index, question })),
   );
@@ -140,16 +148,12 @@ export function GuideOverview({
               value={readFirst.length}
               detail={gt`${{ viewed }} viewed`}
             >
-              {readFirst.map(({ path, score }) => (
+              {[...readFirstBar].map(([barColor, files]) => (
                 <span
-                  key={path}
+                  key={barColor}
                   aria-hidden
-                  className={cn(
-                    "h-1.5 flex-1 rounded-full",
-                    isFileViewed(path)
-                      ? "bg-success"
-                      : IMPORTANCE_STYLES[scoreImportance(score ?? 0)].barColor,
-                  )}
+                  className={cn("h-1.5 rounded-full", barColor)}
+                  style={{ flexGrow: files.length }}
                 />
               ))}
             </OverviewStat>
@@ -236,11 +240,13 @@ function OverviewStat({
         <Icon aria-hidden className="size-3.5" />
         {label}
       </span>
-      <span className="flex items-baseline justify-between gap-2">
-        <span className="text-2xl font-semibold text-foreground tabular-nums">{value}</span>
+      <span className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <span className="text-2xl font-semibold text-foreground tabular-nums">
+          {formatDiffCount(value)}
+        </span>
         <span className="text-xs text-muted-foreground tabular-nums">{detail}</span>
       </span>
-      <span className="flex gap-1">{children}</span>
+      <span className="mt-auto flex gap-1">{children}</span>
     </div>
   );
 }

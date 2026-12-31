@@ -51,6 +51,7 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { useChatShortcuts } from "../chat/useChatShortcuts";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
+import { GuideOverview } from "./guide/GuideOverview";
 import { PullRequestGuideTab } from "./PullRequestGuideTab";
 
 const reference: PullRequestRef = {
@@ -402,6 +403,48 @@ it("shows the files to read first before the layers are written", async () => {
   await screen.rerender(<section key="page">{tab}</section>);
   await expect.element(reviewTour.getByRole("button", { name: /First/u })).toBeVisible();
   await expect.element(screen.getByRole("heading", { name: "Read first" })).toBeVisible();
+});
+
+it("keeps the overview numbers and bars inside their cards on a very large pull request", async () => {
+  await page.viewport(900, 700);
+  const paths = Array.from({ length: 120 }, (_, index) => `src/file${index}.ts`);
+  await using screen = await render(
+    <div className="@container/guide flex h-[600px] w-[580px]">
+      <GuideOverview
+        guide={{
+          ...threeStopGuide,
+          stops: threeStopGuide.stops.map((stop) => ({
+            ...stop,
+            files: paths.map((path) => ({ path })),
+          })),
+          fileReviews: paths.map((path) => ({
+            path,
+            purpose: "Sends a request again after a failure.",
+            change: "Waits before each attempt.",
+            signals: [
+              { kind: "logic" as const, note: "Loop decides when to stop" },
+              { kind: "auth" as const, note: "Resends the sign-in token" },
+            ],
+            lines: [],
+          })),
+        }}
+        changes={{ additions: 18_184, deletions: 35_156, changedFiles: 1_082 }}
+        seen={new Set()}
+        isFileViewed={() => false}
+        onOpenView={() => {}}
+        onOpenFile={() => {}}
+        onAsk={null}
+      />
+    </div>,
+  );
+  await expect.element(screen.getByText("1,082")).toBeVisible();
+  const cards = [...screen.container.querySelectorAll("article > .grid > div")];
+  expect(cards.map((card) => card.scrollWidth - card.clientWidth)).toEqual([0, 0, 0]);
+  const bars = cards.map((card) => card.lastElementChild!);
+  expect(new Set(bars.map((bar) => bar.getBoundingClientRect().top)).size).toBe(1);
+  for (const segment of bars.flatMap((bar) => [...bar.children])) {
+    expect(segment.getBoundingClientRect().width).toBeGreaterThan(0);
+  }
 });
 
 const retryPatch = `diff --git a/src/retry.ts b/src/retry.ts
