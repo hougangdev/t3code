@@ -516,8 +516,11 @@ function spreadPorts(
   const port = (linkId: string, cardId: string, side: CardSide): Point => {
     const box = cards.get(cardId)!;
     const horizontal = side === "top" || side === "bottom";
+    const distanceAway = ({ other }: { readonly other: Point }) => Math.abs(other.x - box.x);
     const ends = [...endsAt.get(portKey(cardId, side))!].sort((a, b) =>
-      horizontal ? a.other.x - b.other.x : a.other.y - b.other.y,
+      horizontal
+        ? a.other.x - b.other.x
+        : a.other.y - b.other.y || distanceAway(a) - distanceAway(b),
     );
     const share = (ends.findIndex((end) => end.linkId === linkId) + 1) / (ends.length + 1);
     if (horizontal) {
@@ -550,21 +553,49 @@ function boxAround(point: Point, size: { readonly width: number; readonly height
   return { x: point.x - size.width / 2, y: point.y - size.height / 2, ...size };
 }
 
+function overlaps(label: GuideMapBox, taken: ReadonlyArray<GuideMapBox>): boolean {
+  return taken.some((box) =>
+    crossesBox(
+      { x: label.x, y: label.y },
+      { x: label.x + label.width, y: label.y + label.height },
+      box,
+    ),
+  );
+}
+
 function clearOf(label: GuideMapBox, taken: ReadonlyArray<GuideMapBox>): GuideMapBox {
-  const overlaps = (candidate: GuideMapBox) =>
-    taken.some((box) =>
-      crossesBox(
-        { x: candidate.x, y: candidate.y },
-        { x: candidate.x + candidate.width, y: candidate.y + candidate.height },
-        box,
-      ),
-    );
   for (let step = 0; step < 12; step += 1) {
     const offset = Math.ceil(step / 2) * (label.height / 2 + 4) * (step % 2 === 0 ? 1 : -1);
     const candidate = { ...label, y: label.y + offset };
-    if (!overlaps(candidate)) return candidate;
+    if (!overlaps(candidate, taken)) return candidate;
   }
   return label;
+}
+
+const LABEL_SPOTS = [1 / 2, 1 / 3, 2 / 3, 1 / 6, 5 / 6];
+
+function placeLabel(
+  route: ReadonlyArray<Point>,
+  otherRoutes: ReadonlyArray<ReadonlyArray<Point>>,
+  taken: ReadonlyArray<GuideMapBox>,
+): GuideMapBox {
+  const spots = [
+    labelPoint(route),
+    ...route.slice(1).flatMap((to, index) => {
+      const from = route[index]!;
+      return LABEL_SPOTS.map((share) => ({
+        x: from.x + (to.x - from.x) * share,
+        y: from.y + (to.y - from.y) * share,
+      }));
+    }),
+  ].map((point) => boxAround(point, COMPONENT_LABEL));
+  const free = spots.filter((spot) => !overlaps(spot, taken));
+  if (free.length === 0) return clearOf(spots[0]!, taken);
+  const linesCovered = (label: GuideMapBox) =>
+    otherRoutes.filter((points) =>
+      points.slice(1).some((to, index) => crossesBox(points[index]!, to, label)),
+    ).length;
+  return free.reduce((best, spot) => (linesCovered(spot) < linesCovered(best) ? spot : best));
 }
 
 function boundsOf(layout: Omit<GuideMapLayout, "bounds">): GuideMapBox {
@@ -625,15 +656,22 @@ export function layoutArchitectureMap(map: GuideMap): GuideMapLayout {
 
   const ports = spreadPorts(map.links, cards);
   const boxes = [...cards.values()];
+  const routes = map.links.map((link, index) => {
+    const { start, end, sides } = ports.get(link.id)!;
+    const lane = ((index % 5) - 2) * LANE_STEP;
+    return componentRoutes(start, end, sides, lane, boxes).reduce((best, candidate) =>
+      routeCost(candidate, boxes) < routeCost(best, boxes) ? candidate : best,
+    );
+  });
   const links = new Map<string, GuideMapLine>();
   const labels: Array<GuideMapBox> = [];
   map.links.forEach((link, index) => {
-    const { start, end, sides } = ports.get(link.id)!;
-    const lane = ((index % 5) - 2) * LANE_STEP;
-    const route = componentRoutes(start, end, sides, lane, boxes).reduce((best, candidate) =>
-      routeCost(candidate, boxes) < routeCost(best, boxes) ? candidate : best,
+    const route = routes[index]!;
+    const label = placeLabel(
+      route,
+      routes.filter((other) => other !== route),
+      [...labels, ...boxes],
     );
-    const label = clearOf(boxAround(labelPoint(route), COMPONENT_LABEL), [...labels, ...boxes]);
     labels.push(label);
     links.set(link.id, { path: roundedPath(route), label });
   });

@@ -309,6 +309,51 @@ it("keeps architecture parts apart and inside their system", () => {
   }
 });
 
+const segmentsOf = (path: string) => {
+  const points = [...path.matchAll(/[MLQ] ([^MLQ]+)/gu)].map(([, numbers]) => {
+    const [x, y] = numbers!.trim().split(" ").map(Number).slice(-2);
+    return { x: x!, y: y! };
+  });
+  return points.slice(1).map((to, index) => ({ from: points[index]!, to }));
+};
+
+it("keeps a connection's label off the lines of other connections", () => {
+  const map = architectureMap(
+    {
+      systems: [{ id: "app", name: "App" }],
+      components: ["column", "formatter", "task"].map((id) => part(id, "app", "changed")),
+      links: [
+        { from: "column", to: "formatter", label: "formats with", status: "added" },
+        { from: "column", to: "task", label: "reads", status: "added" },
+        { from: "formatter", to: "task", label: "reads", status: "unchanged" },
+      ],
+    },
+    "changes",
+  );
+  const layout = layoutArchitectureMap(map);
+  const covered = map.links.flatMap(({ id }) => {
+    const { label } = layout.links.get(id)!;
+    return map.links.flatMap((other) =>
+      other.id !== id &&
+      segmentsOf(layout.links.get(other.id)!.path).some(({ from, to }) =>
+        overlap(label, {
+          x: Math.min(from.x, to.x),
+          y: Math.min(from.y, to.y),
+          width: Math.abs(from.x - to.x),
+          height: Math.abs(from.y - to.y),
+        }),
+      )
+        ? [`${id} covers ${other.id}`]
+        : [],
+    );
+  });
+  expect(covered).toEqual([]);
+  expectNoOverlap([
+    ...layout.cards.values(),
+    ...[...layout.links.values()].map((line) => line.label),
+  ]);
+});
+
 it("draws every connection of the before and after views from the layout of what changed", () => {
   const layout = layoutArchitectureMap(architectureMap(architecture, "changes"));
   for (const view of ["before", "after"] as const) {
