@@ -392,6 +392,7 @@ const CheckedReviewGuideClaims = Schema.Struct({
       verdict: Schema.Literals(["true", "wrong", "misleading"]),
       correction: Schema.NullOr(Schema.String),
       status: Schema.NullOr(PullRequestReviewGuideChangeStatus),
+      signalApplies: Schema.NullOr(Schema.Boolean),
     }),
   ),
 });
@@ -414,8 +415,9 @@ export function buildReviewGuideCheckPrompt(base: string, claims: ReviewGuideCla
     '- before: path:line in the old version and what the code did there, in at most 15 words. "not there" when you looked and found nothing. "-" only when the claim says nothing about a change.',
     "- after: path:line in the checked-out code that settles the claim and what it shows, in at most 15 words. For a claim about an effect on other code, the line in that other code.",
     "- verdict: true, wrong (the code contradicts it) or misleading (a reader would come away believing something the code does not support). Compare before with after: when they do the same thing, a claim that this change did it is wrong. A claim with from and to is a connection: it is wrong when the code of from does not itself call, read, write or render to, or when its status is wrong. Judge a connection with status removed by the code before the change. Wording, style and missing detail are not problems.",
-    "- correction: null unless the verdict is wrong. Then a true replacement for the text of the claim (its change, note or summary) in the same style and at most the same length, saying only what the code does and never mentioning the old claim. null when nothing true is left to say, such as a signal that does not apply to this diff at all.",
+    "- correction: null unless the verdict is wrong. Then a true replacement for the text of the claim (its change, note or summary) in the same style and at most the same length, saying only what the code does and never mentioning the old claim. null when nothing true is left to say.",
     "- status: null unless the claim has a status and only that status is wrong, never for a connection that does not exist. Then the right one: added, changed, removed or unchanged by this change. When only the status is wrong, correction repeats the text of the claim.",
+    "- signalApplies: null unless the claim has a signal. Then compare the diff with the meaning of that kind of signal below, whatever the note says and whatever the verdict is: true when the diff fits it, false when it does not. false removes the signal and its note. When it is true and the note is wrong, correction names what in the diff makes it fit.",
     "",
     "The kinds of signal:",
     ...REVIEW_GUIDE_SIGNAL_KINDS,

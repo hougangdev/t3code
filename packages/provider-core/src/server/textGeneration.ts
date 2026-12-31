@@ -103,6 +103,7 @@ export interface ReviewGuideClaimVerdict {
   readonly verdict: "true" | "wrong" | "misleading";
   readonly correction: string | null;
   readonly status: PullRequestReviewGuideChangeStatus | null;
+  readonly signalApplies: boolean | null;
 }
 
 export interface ReviewGuideGenerationInput {

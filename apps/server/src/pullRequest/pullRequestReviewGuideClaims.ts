@@ -73,6 +73,9 @@ export function withoutWrongClaims(
   const wrong = new Map(
     verdicts.filter(({ verdict }) => verdict === "wrong").map((verdict) => [verdict.id, verdict]),
   );
+  const signalsNotApplying = new Set(
+    verdicts.filter(({ signalApplies }) => signalApplies === false).map(({ id }) => id),
+  );
   const correctedStatus = (id: string, status: PullRequestReviewGuideChangeStatus | undefined) =>
     status === undefined ? undefined : (wrong.get(id)?.status ?? status);
   const correctedText = (
@@ -88,7 +91,9 @@ export function withoutWrongClaims(
     ...review,
     change: correctedText(fileId(review.path), review.change) ?? "",
     signals: review.signals.flatMap((signal) => {
-      const note = correctedText(signalId(review.path, signal.kind), signal.note);
+      const id = signalId(review.path, signal.kind);
+      if (signalsNotApplying.has(id)) return [];
+      const note = correctedText(id, signal.note);
       return note === null ? [] : [{ ...signal, note }];
     }),
   });

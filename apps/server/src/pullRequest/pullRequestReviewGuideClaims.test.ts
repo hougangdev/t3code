@@ -11,7 +11,8 @@ const wrong = (
   id: string,
   correction: string | null,
   status: Verdict["status"] = null,
-): Verdict => ({ id, verdict: "wrong", correction, status });
+  signalApplies: Verdict["signalApplies"] = null,
+): Verdict => ({ id, verdict: "wrong", correction, status, signalApplies });
 const idOf = (answer: Answer, text: string) =>
   Object.entries(claimsIn(answer)).find(([, claim]) => JSON.stringify(claim).includes(text))![0];
 
@@ -63,6 +64,20 @@ it("corrects a wrong statement and drops a signal that does not apply", () => {
       { kind: "public-api", note: "22 callers wait longer" },
     ],
   });
+});
+
+it("drops a signal that does not apply whatever the check says about its note", () => {
+  const checked = withoutWrongClaims(files, [
+    wrong(idOf(files, "counts attempts"), "Repeats the old count; no new decision.", null, false),
+    {
+      ...wrong(idOf(files, "resends the token"), null, null, false),
+      verdict: "misleading" as const,
+    },
+    wrong(idOf(files, "18 callers"), "22 callers wait longer", null, true),
+  ]);
+  expect(checked.fileReviews?.[0]?.signals).toEqual([
+    { kind: "public-api", note: "22 callers wait longer" },
+  ]);
 });
 
 it("removes a wrong connection together with the part it was the only reason for", () => {

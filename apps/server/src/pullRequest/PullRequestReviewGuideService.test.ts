@@ -748,6 +748,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
                     verdict: "wrong" as const,
                     correction: "Writes ten lines.",
                     status: null,
+                    signalApplies: true,
                   })),
                 }),
               )
