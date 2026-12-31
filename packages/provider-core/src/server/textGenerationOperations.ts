@@ -249,7 +249,7 @@ export function fromRunner(
       ? yield* run({ ...request, ...buildReviewGuidePrompt(input) })
       : yield* run({
           ...request,
-          ...buildReviewGuideCheckPrompt(input.baseCommit, input.claimsToCheck),
+          ...buildReviewGuideCheckPrompt(input.baseCommit, input.claimsToCheck, input.instructions),
         });
   });
 

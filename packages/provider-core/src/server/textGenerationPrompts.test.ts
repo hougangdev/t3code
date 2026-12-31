@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPrContentPrompt } from "./textGenerationPrompts.ts";
+import { buildPrContentPrompt, buildReviewGuideCheckPrompt } from "./textGenerationPrompts.ts";
 import { normalizeCliError } from "./textGenerationUtils.ts";
 
 describe("normalizeCliError", () => {
@@ -40,5 +40,15 @@ describe("buildPrContentPrompt", () => {
     });
     expect(prompt).toContain("Always leave the PR/MR description completely empty.");
     expect(prompt).not.toContain(requiredHeadings);
+  });
+});
+
+describe("buildReviewGuideCheckPrompt", () => {
+  it("shows the maintainer's preferences a maintainer signal is judged by", () => {
+    const claims = { "signal:maintainer:src/pay.ts": { signal: "maintainer", note: "billing" } };
+    expect(buildReviewGuideCheckPrompt("base", claims, "Billing code matters.").prompt).toContain(
+      "Billing code matters.",
+    );
+    expect(buildReviewGuideCheckPrompt("base", claims).prompt).not.toContain("preferences, only");
   });
 });
